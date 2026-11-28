@@ -4301,3 +4301,23 @@ body:has(.nt-table-wrap) .block-toolbar.show {
     overflow: hidden;
     text-overflow: ellipsis;
 }
+/* ===== MONOLITH 2.0 — light theme ===== */
+:root {
+    --bg-body: #F4F1EA; --bg-topbar: #F4F1EA; --bg-sidebar: #F4F1EA;
+    --bg-work: #F4F1EA; --bg-card: #FBF9F4; --bg-hover: #EAE5D9;
+    --text-main: #332B2B; --text-muted: #7A6A5F; --border-color: #3A2F28;
+    --accent-color: #8B5A3C; --danger-color: #A33B2E;
+    --modal-overlay: rgba(51, 43, 43, 0.45);
+}
+/* Типографика: моно — основной, гротеск — заголовки/кнопки */
+* { font-family: "JetBrains Mono", "IBM Plex Mono", "Courier New", monospace; }
+h1, h2, h3, .nav-btn, .btn-primary, .btn-secondary {
+    font-family: Inter, "Helvetica Neue", Arial, sans-serif;
+}
+h1, h2 { font-weight: 800; letter-spacing: -0.02em; }
+.accent-serif { font-family: Georgia, "Times New Roman", serif; font-style: italic; font-weight: 400; }
+.categories-header span, .sidebar-section h4, .item-type-badge { letter-spacing: 0.12em; text-transform: uppercase; }
+/* Прямые углы везде; круги остаются (перебивает и inline-стили из JS) */
+* { border-radius: 0 !important; }
+.color-dot, .color-swatch, .item-edit-btn, .plate-avatar,
+.auth-avatar, .profile-avatar, .fin-legend-dot { border-radius: 50% !important; }

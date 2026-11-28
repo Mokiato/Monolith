@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('electronAPI', {
     // auth
     getUsers: () => ipcRenderer.invoke('get-users'),
+    autoLogin: () => ipcRenderer.invoke('auto-login'),
     registerUser: (d) => ipcRenderer.invoke('register-user', d),
     loginUser: (d) => ipcRenderer.invoke('login-user', d),
     logout: () => ipcRenderer.invoke('logout'),

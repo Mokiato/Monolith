@@ -2157,6 +2157,28 @@ throw err;
         };
     }
 }
+    // === MONOLITH 2.0: автовход без пароля ===
+    // Первый существующий профиль (users.json -> папки users/*), иначе новый 'local'.
+    // Данные не удаляются: используется та же папка users/<login>.
+    ipcMain.handle('auto-login', async () => {
+        const users = refreshUsersCache().users || [];
+        let login = null;
+        for (const u of users) {
+            const l = String(u.login || '');
+            if (l && fs.existsSync(path.join(DATA_DIR, 'users', l))) { login = l; break; }
+        }
+        if (!login) {
+            try {
+                const dirs = fs.readdirSync(path.join(DATA_DIR, 'users'), { withFileTypes: true })
+                    .filter(d => d.isDirectory()).map(d => d.name).sort();
+                if (dirs.length) login = dirs[0];
+            } catch (e) {}
+        }
+        if (!login) login = 'local';
+        const u = users.find(x => x.login === login)
+            || { login, nick: 'Пользователь', createdAt: new Date().toISOString() };
+        return doLogin(u);
+    });
     ipcMain.handle('get-profile', async () => {
         if (!currentUser) return null;
         const levels = [];
