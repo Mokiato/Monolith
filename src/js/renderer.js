@@ -9,7 +9,6 @@ import { bus } from './events';
 import { store } from './state';
 import * as UI from './ui';
 import { initCalendar } from './features/calendar';
-import { initAuthModule } from './features/auth';
 import { initEditor } from './features/editor.js';
 import { initNotes } from './features/notes';
 import * as MD from './features/markdown';
@@ -21,7 +20,6 @@ import { initCity } from './features/city';
 import { initFinance } from './features/finance';
 // --- Экспорт в window для app.js ---
 window.__initCalendar = initCalendar;
-window.__initAuth = initAuthModule;
 window.__initEditor = initEditor;
 window.__initNotes = initNotes;
 window.mdExport = MD;

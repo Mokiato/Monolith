@@ -306,12 +306,6 @@ document.addEventListener('DOMContentLoaded', () => {
     openTaskView = calBridge.openTaskView;
     openTaskCopyModal = calBridge.openTaskCopyModal;
 
-    // --- МОДУЛЬ АВТОРИЗАЦИИ (шаг A4) ---
-    var initAuth;
-    var authBridge = window.__initAuth({
-        loadData: loadData
-    });
-    initAuth = authBridge.initAuth;
     // --- МОДУЛЬ РЕДАКТОРА (шаг A5) ---
     var editorBridge = window.__initEditor({
         saveNotes: saveNotesToServer,
@@ -595,7 +589,12 @@ document.addEventListener('DOMContentLoaded', () => {
     // ==========================================
     // 13. ЗАПУСК
     // ==========================================
-    if (isElectron) initAuth(); else loadData();
+    if (isElectron && window.electronAPI && window.electronAPI.autoLogin) {
+        window.electronAPI.autoLogin().then(res => {
+            if (!res || !res.ok) { showToast('Не удалось открыть базу данных', true); return; }
+            loadData();
+        });
+    } else loadData();
         // --- ЭКСПОРТ ВСЕХ ЗАМЕТОК В MARKDOWN ---
     document.getElementById('exportMdAllBtn').onclick = async () => {
         const d = store.get().data;
@@ -832,6 +831,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // --- НАСТРОЙКИ ---
     const settingsModal = document.getElementById('settingsModal');
     document.getElementById('settingsBtn')?.addEventListener('click', () => settingsModal.classList.remove('hidden'));
+    document.getElementById('settingsBtnTop')?.addEventListener('click', () => settingsModal.classList.remove('hidden'));
     document.querySelector('.close-settings-modal').onclick = () => settingsModal.classList.add('hidden');
         // Всё в настройках применяется live (notify/accent/lang/report/autostart),
     // поэтому кнопка — подтверждение, а не отдельный коммит.

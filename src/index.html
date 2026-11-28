@@ -9,7 +9,7 @@
 </head>
 <body>
         <!-- ЭКРАН ВХОДА / РЕГИСТРАЦИИ -->
-    <div id="authScreen" class="auth-screen">
+    <div id="authScreen" class="auth-screen hidden">
         <div class="auth-card">
             <h1><span class="app-logo-icon">⬛</span> MONOLITH</h1>
             <div id="authUsersList" class="auth-users"></div>
@@ -48,6 +48,7 @@
                     <span id="plateLevel" class="plate-level">1</span>
                     <span class="plate-bar"><span id="plateBarFill" class="plate-bar-fill"></span></span>
                 </button>
+                <button id="settingsBtnTop" class="btn-icon-top" title="Настройки">⚙</button>
                 <button id="exportDataBtn" class="btn-icon-top" title="Экспорт всех данных в файл">⬇</button>
                 <button id="exportMdAllBtn" class="btn-icon-top" title="Экспорт всех заметок в Markdown">📝</button>
                 <button id="importDataBtn" class="btn-icon-top" title="Импорт данных из файла">⬆</button>
