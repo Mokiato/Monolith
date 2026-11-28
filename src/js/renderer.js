@@ -16,7 +16,6 @@ import { initBoard } from './features/board';
 import { initNoteSearch } from './features/noteSearch';
 import { initQuickNote } from './features/quickNote';
 import { initHotkeysHelp } from './features/hotkeysHelp';
-import { initCity } from './features/city';
 import { initFinance } from './features/finance';
 // --- Экспорт в window для app.js ---
 window.__initCalendar = initCalendar;
@@ -27,7 +26,6 @@ window.__initBoard = initBoard;
 window.__initNoteSearch = initNoteSearch;
 window.__initQuickNote = initQuickNote;
 window.__initHotkeysHelp = initHotkeysHelp;
-window.__initCity = initCity;
 window.__initFinance = initFinance;
 window.bus = bus;
 window.store = store;

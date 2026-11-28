@@ -4321,3 +4321,5 @@ h1, h2 { font-weight: 800; letter-spacing: -0.02em; }
 * { border-radius: 0 !important; }
 .color-dot, .color-swatch, .item-edit-btn, .plate-avatar,
 .auth-avatar, .profile-avatar, .fin-legend-dot { border-radius: 50% !important; }
+/* ===== MONOLITH 2.0 step2: геймификация удалена ===== */
+.user-plate, #cityBtn, #work-extensions { display: none !important; }

@@ -228,32 +228,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (workFinance) workFinance.classList.toggle('hidden', tab !== 'finance');
     }
 
-    // --- Доп. навигация внутри вкладки «Дополнения» ---
-    const extensionsListView = document.getElementById('extensionsListView');
-    const extensionsGraphView = document.getElementById('extensionsGraphView');
-    const graphBackBtn = document.getElementById('graphBackBtn');
-
-    function showExtensionView(view) {
-        if (extensionsListView) extensionsListView.classList.toggle('hidden', view !== 'list');
-        if (extensionsGraphView) extensionsGraphView.classList.toggle('hidden', view !== 'graph');
-    }
-
-    document.getElementById('extensionsList')?.addEventListener('click', (e) => {
-        const item = e.target.closest('.extension-item');
-        if (!item) return;
-        const ext = item.dataset.extension;
-        if (ext === 'graph') {
-            showExtensionView('graph');
-            renderGraph();
-        }
-    });
-
-    if (graphBackBtn) {
-        graphBackBtn.addEventListener('click', () => {
-            showExtensionView('list');
-        });
-    }
-
     navBtns.forEach(btn => {
         btn.addEventListener('click', () => {
             navBtns.forEach(b => b.classList.remove('active'));
@@ -267,9 +241,6 @@ document.addEventListener('DOMContentLoaded', () => {
             } else if (tab === 'calendar') {
                 syncKanbanTasks();
                 renderCalendar();
-            } else if (tab === 'extensions') {
-                // Сбрасываем к списку расширений при переключении на вкладку
-                showExtensionView('list');
             } else if (tab === 'board' && typeof boardBridge !== 'undefined' && boardBridge) {
                 boardBridge.onTabBoard();
             } else if (tab === 'finance' && window.financeBridge) {
@@ -344,109 +315,6 @@ document.addEventListener('DOMContentLoaded', () => {
         track: track,
         onBoardSaved: () => setTimeout(syncKanbanTasks, 100)
     });
-        // --- МОДУЛЬ ГОРОДА ---
-    var cityBridge = window.__initCity({ track: track });
-    if (isElectron) {
-        cityBridge.loadCity().then(() => {
-            cityBridge.startHourlyBonus();
-        });
-    }
-
-    // --- ГОРОД: кнопка в шапке и окно стройки ---
-    var cityBtn = document.getElementById('cityBtn');
-    var cityBuildModal = document.getElementById('cityBuildModal');
-    var cityHoursSelect = document.getElementById('cityHoursSelect');
-    var cityMinutesSelect = document.getElementById('cityMinutesSelect');
-    var citySizeLabel = document.getElementById('citySizeLabel');
-    var cityBonusLabel = document.getElementById('cityBonusLabel');
-    var cityStartBtn = document.getElementById('cityStartBtn');
-
-    if (cityHoursSelect && cityHoursSelect.options.length === 0) {
-        for (var chh = 0; chh <= 12; chh++) {
-            var ho = document.createElement('option');
-            ho.value = String(chh);
-            ho.textContent = chh < 10 ? '0' + chh : String(chh);
-            cityHoursSelect.appendChild(ho);
-        }
-        cityHoursSelect.value = '0';
-    }
-    if (cityMinutesSelect && cityMinutesSelect.options.length === 0) {
-        for (var cmm2 = 0; cmm2 <= 50; cmm2 += 10) {
-            var mo = document.createElement('option');
-            mo.value = String(cmm2);
-            mo.textContent = cmm2 < 10 ? '0' + cmm2 : String(cmm2);
-            cityMinutesSelect.appendChild(mo);
-        }
-        cityMinutesSelect.value = '10';
-    }
-
-    function citySelectedMinutes() {
-        var h = parseInt(cityHoursSelect ? cityHoursSelect.value : '0', 10) || 0;
-        var m = parseInt(cityMinutesSelect ? cityMinutesSelect.value : '0', 10) || 0;
-        return h * 60 + m;
-    }
-    function cityTimerBonusFor(mins) {
-        if (mins < 30) return 10;
-        if (mins < 60) return 15;
-        if (mins < 180) return 20;
-        if (mins < 360) return 30;
-        if (mins < 480) return 40;
-        if (mins < 600) return 50;
-        return 60;
-    }
-    function updateCityBuildPreview() {
-        var mins = citySelectedMinutes();
-        var valid = mins >= 10 && mins <= 720;
-        if (citySizeLabel) citySizeLabel.textContent = valid ? 'Будет построено: ' + citySizeLabelFor(mins) : '⚠ Минимум 10 минут';
-        if (cityBonusLabel) cityBonusLabel.textContent = valid ? '⚡ Бонус за завершение: +' + cityTimerBonusFor(mins) + ' XP' : '';
-        if (cityStartBtn) cityStartBtn.disabled = !valid;
-    }
-    if (cityHoursSelect) cityHoursSelect.onchange = updateCityBuildPreview;
-    if (cityMinutesSelect) cityMinutesSelect.onchange = updateCityBuildPreview;
-
-    function citySizeLabelFor(minutes) {
-        if (minutes < 60) return 'Маленькое здание';
-        if (minutes < 180) return 'Среднее здание';
-        if (minutes < 300) return 'Большое здание';
-        return 'Огромное здание';
-    }
-
-    function updateCityBtnVisibility() {
-        var plate = document.getElementById('userPlate');
-        var lvl = parseInt((document.getElementById('plateLevel') || { textContent: '1' }).textContent, 10) || 1;
-        var show = !!plate && !plate.classList.contains('hidden') && lvl >= 10;
-        if (cityBtn) cityBtn.classList.toggle('hidden', !show);
-        var openCityBtnEl = document.getElementById('openCityBtn');
-        if (openCityBtnEl) openCityBtnEl.classList.toggle('hidden', lvl < 10);    }
-    setInterval(updateCityBtnVisibility, 3000);
-    updateCityBtnVisibility();
-
-    if (cityBtn) cityBtn.onclick = function () {
-        var st = cityBridge.getState();
-        if (!st || !st.isUnlocked) { showToast('Город открывается с 10 уровня', true); return; }
-        if (st.activeTimer) { showToast('Уже идёт стройка', true); return; }
-        var open = cityBridge.getOpenDistricts();
-        if (open.length === 0) { showToast('Нет доступных районов', true); return; }
-        updateCityBuildPreview();
-        cityBuildModal.classList.remove('hidden');
-    };
-    var cityCancelBtn = document.getElementById('cityCancelBtn');
-    if (cityCancelBtn) cityCancelBtn.onclick = function () { cityBuildModal.classList.add('hidden'); };
-    var closeCityModal = document.querySelector('.close-city-modal');
-    if (closeCityModal) closeCityModal.onclick = function () { cityBuildModal.classList.add('hidden'); };
-    if (cityStartBtn) cityStartBtn.onclick = function () {
-        var mins = citySelectedMinutes();
-        if (mins < 10 || mins > 720) { showToast('Минимум 10 минут', true); return; }
-        var focusInput = document.getElementById('cityFocusTaskInput');
-        var focusTask = focusInput ? focusInput.value.trim() : '';
-        cityBuildModal.classList.add('hidden');
-        if (focusInput) focusInput.value = '';
-        cityBridge.startBuilding(mins, focusTask);
-    };
-    var openCityBtn = document.getElementById('openCityBtn');
-    if (openCityBtn) openCityBtn.onclick = function () { cityBridge.openCityModal(); };
-    var closeCityMap = document.querySelector('.close-city-map-modal');
-    if (closeCityMap) closeCityMap.onclick = function () { document.getElementById('cityModal').classList.add('hidden'); };
 // --- МОДУЛЬ ЗАМЕТОК ---
     var notesBridge = window.__initNotes({
         saveNotes: saveNotesToServer,
@@ -533,7 +401,6 @@ document.addEventListener('DOMContentLoaded', () => {
             syncKanbanTasks();
             renderCalendar();
             if (workExtensions) workExtensions.classList.add('hidden');
-            if (isElectron) cityBridge.loadCity();
         } catch (error) {
             console.error("Ошибка загрузки данных:", error);
             if (!isElectron) setTimeout(loadData, 3000);
@@ -567,11 +434,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- Трекинг событий для достижений ---
     window.__notifyOn = () => localStorage.getItem('monolith_notify') !== '0';
     function track(event, payload) {
-        if (!isElectron || !window.electronAPI || !window.electronAPI.track) return;
-        window.electronAPI.track(event, payload).then(res => {
-            if (res && res.plate && window.updatePlate) window.updatePlate(res.plate);
-            if (res && res.unlocked && res.unlocked.length && window.__notifyOn() && window.handleUnlocked) window.handleUnlocked(res);
-        }).catch(() => {});
+        // MONOLITH 2.0: геймификация удалена — no-op
     }
     function checkEmptyFolder(catId) {
         if (!catId || catId === 'system_uncategorized') return;
@@ -606,27 +469,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const res = await window.electronAPI.saveMarkdownDir(files);
         if (res && res.ok) showToast(`Экспортировано заметок: ${res.count} ✅`);
     };
-        // --- СКРЫТЫЕ ДОСТИЖЕНИЯ: "Оно живое!" и "Йога" ---
-    let logoClicks = 0;
-    document.addEventListener('click', (e) => {
-        const logo = (e.target).closest ? (e.target.closest('.top-bar-left h1') || e.target.closest('.auth-card h1')) : null;
-        if (logo) {
-            logoClicks++;
-            if (logoClicks === 10) track('logo_alive');
-        } else {
-            logoClicks = 0;
-        }
-    }, true);
-
-    let yogaFired = false;
-    let yogaTimer = null;
-    function resetYoga() {
-        if (yogaFired) return;
-        if (yogaTimer) clearTimeout(yogaTimer);
-        yogaTimer = setTimeout(() => { yogaFired = true; track('yoga_done'); }, 10 * 60 * 1000);
-    }
-    ['click', 'keydown'].forEach(ev => document.addEventListener(ev, resetYoga, { passive: true }));
-    resetYoga();
         // --- ГРАФ WIKI-ССЫЛОК ---
     const graphCanvas = document.getElementById('graphCanvas');
     let graphNodes = [];
@@ -1649,53 +1491,4 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // --- ТУР ПЕРВОГО ЗАПУСКА: 4 подсказки ---
-    (function setupTour() {
-        if (localStorage.getItem('monolith_tour_done')) return;
-        const steps = [
-            { sel: '.nav-btn[data-tab="notes"]', text: 'Записки — ваша база знаний: папки до 5 уровней, богатый редактор, wiki-ссылки и обложки.' },
-            { sel: '.nav-btn[data-tab="calendar"]', text: 'Календарь — планируйте задачи по дням и получайте напоминания.' },
-            { sel: '.nav-btn[data-tab="board"]', text: 'Доска — бесконечный холст: стикеры, фигуры, коннекторы и фреймы.' },
-            { sel: '#userPlate', text: 'Профиль — уровни, достижения и серии дней. Растите с каждым днём!' }
-        ];
-        let i = 0, overlay = null, card = null, target = null;
-        function cleanup() {
-            if (target) target.classList.remove('tour-highlight');
-            if (overlay) overlay.remove();
-            if (card) card.remove();
-            overlay = card = target = null;
-        }
-        function finish() { localStorage.setItem('monolith_tour_done', '1'); cleanup(); }
-        function show() {
-            cleanup();
-            if (i >= steps.length) return finish();
-            const s = steps[i];
-            target = document.querySelector(s.sel);
-            if (!target || target.classList.contains('hidden')) { i++; return show(); }
-            overlay = document.createElement('div');
-            overlay.className = 'tour-overlay';
-            document.body.appendChild(overlay);
-            target.classList.add('tour-highlight');
-            card = document.createElement('div');
-            card.className = 'tour-card';
-            card.innerHTML = '<div class="tour-step">Шаг ' + (i + 1) + ' из ' + steps.length + '</div><p>' + s.text + '</p>' +
-                '<div class="tour-btns"><button class="btn-secondary tour-skip">Пропустить</button><button class="btn-primary tour-next">' + (i === steps.length - 1 ? 'Готово' : 'Далее') + '</button></div>';
-            document.body.appendChild(card);
-            const r = target.getBoundingClientRect();
-            let left = Math.max(8, Math.min(r.left, window.innerWidth - 288));
-            let top = r.bottom + 12;
-            if (top + 160 > window.innerHeight) top = Math.max(8, r.top - 170);
-            card.style.left = left + 'px';
-            card.style.top = top + 'px';
-            card.querySelector('.tour-next').onclick = () => { i++; show(); };
-            card.querySelector('.tour-skip').onclick = finish;
-            overlay.onclick = finish;
-        }
-        // Стартуем после входа: ждём появления плашки пользователя
-        const wait = setInterval(() => {
-            const plate = document.getElementById('userPlate');
-            if (plate && !plate.classList.contains('hidden')) { clearInterval(wait); setTimeout(show, 600); }
-        }, 500);
-        setTimeout(() => clearInterval(wait), 60000);
-    })();
 });
