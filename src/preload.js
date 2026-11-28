@@ -1,0 +1,105 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+contextBridge.exposeInMainWorld('electronAPI', {
+    // auth
+    getUsers: () => ipcRenderer.invoke('get-users'),
+    registerUser: (d) => ipcRenderer.invoke('register-user', d),
+    loginUser: (d) => ipcRenderer.invoke('login-user', d),
+    logout: () => ipcRenderer.invoke('logout'),
+    wipeAll: () => ipcRenderer.invoke('wipe-all'),
+    getAutostart: () => ipcRenderer.invoke('get-autostart'),
+    setAutostart: (on) => ipcRenderer.invoke('set-autostart', on),
+    getProfile: () => ipcRenderer.invoke('get-profile'),
+    changePassword: (d) => ipcRenderer.invoke('change-password', d),
+    setPin: (d) => ipcRenderer.invoke('set-pin', d),
+    setAvatar: () => ipcRenderer.invoke('set-avatar'),
+    redeemPromo: (code) => ipcRenderer.invoke('redeem-promo', code),
+    track: (event, payload) => ipcRenderer.invoke('track', event, payload),
+    // data
+    getNotes: () => ipcRenderer.invoke('get-notes'),
+    saveNotes: (data) => ipcRenderer.invoke('save-notes', data),
+    getTasks: () => ipcRenderer.invoke('get-tasks'),
+    saveTasks: (data) => ipcRenderer.invoke('save-tasks', data),
+    uploadImage: () => ipcRenderer.invoke('upload-image'),
+    processDroppedFile: (filePath) => ipcRenderer.invoke('process-dropped-file', filePath),
+    saveImageBuffer: (buffer, ext) => ipcRenderer.invoke('save-image-buffer', { buffer, ext }),
+    getCity: () => ipcRenderer.invoke('get-city'),
+    saveCity: (data) => ipcRenderer.invoke('save-city', data),
+    startCityTimer: (data) => ipcRenderer.invoke('start-city-timer', data),
+    cancelCityTimer: () => ipcRenderer.invoke('cancel-city-timer'),
+    completeCityTimer: (data) => ipcRenderer.invoke('complete-city-timer', data),
+    saveMarkdown: (name, content) => ipcRenderer.invoke('save-markdown', { name, content }),
+    saveMarkdownDir: (files) => ipcRenderer.invoke('save-markdown-dir', { files }),
+    getPathForFile: (file) => webUtils.getPathForFile(file),
+    // finance
+    financeGetBootstrap: () => ipcRenderer.invoke('finance-get-bootstrap'),
+    financeGetOverview: (params) => ipcRenderer.invoke('finance-get-overview', params),
+    financeSetBaseCurrency: (code) => ipcRenderer.invoke('finance-set-base-currency', code),
+    financeSetCurrencyRate: (data) => ipcRenderer.invoke('finance-set-currency-rate', data),
+
+    financeCreateAccount: (data) => ipcRenderer.invoke('finance-create-account', data),
+    financeUpdateAccount: (data) => ipcRenderer.invoke('finance-update-account', data),
+    financeDeleteAccount: (id) => ipcRenderer.invoke('finance-delete-account', id),
+    financeCreateCategory: (data) => ipcRenderer.invoke('finance-create-category', data),
+    financeUpdateCategory: (data) => ipcRenderer.invoke('finance-update-category', data),
+    financeDeleteCategory: (id) => ipcRenderer.invoke('finance-delete-category', id),
+    financeListTransactions: (params) => ipcRenderer.invoke('finance-list-transactions', params),
+    financeListBudgets: (params) => ipcRenderer.invoke('finance-list-budgets', params),
+    financeCreateBudget: (data) => ipcRenderer.invoke('finance-create-budget', data),
+    financeUpdateBudget: (data) => ipcRenderer.invoke('finance-update-budget', data),
+    financeDeleteBudget: (id) => ipcRenderer.invoke('finance-delete-budget', id),
+    financeCopyBudget: (id) => ipcRenderer.invoke('finance-copy-budget', id),
+    financeExportCsv: () => ipcRenderer.invoke('finance-export-csv'),
+    financeBuildReport: (params) => ipcRenderer.invoke('finance-build-report', params),
+    financeSaveReportHtml: (payload) => ipcRenderer.invoke('finance-save-report-html', payload),
+    financeExportReportPdf: (payload) => ipcRenderer.invoke('finance-export-report-pdf', payload),
+    financeGetChartData: () => ipcRenderer.invoke('finance-get-chart-data'),
+    financeGetSpecial: () => ipcRenderer.invoke('finance-get-special'),
+    financeGetForecast: (params) => ipcRenderer.invoke('finance-get-forecast', params),
+
+    financeCreateGoal: (data) => ipcRenderer.invoke('finance-create-goal', data),
+    financeUpdateGoal: (data) => ipcRenderer.invoke('finance-update-goal', data),
+    financeDeleteGoal: (id) => ipcRenderer.invoke('finance-delete-goal', id),
+
+    financeCreateDebt: (data) => ipcRenderer.invoke('finance-create-debt', data),
+    financeUpdateDebt: (data) => ipcRenderer.invoke('finance-update-debt', data),
+    financeDeleteDebt: (id) => ipcRenderer.invoke('finance-delete-debt', id),
+
+    financeCreateRecurring: (data) => ipcRenderer.invoke('finance-create-recurring', data),
+    financeUpdateRecurring: (data) => ipcRenderer.invoke('finance-update-recurring', data),
+    financeDeleteRecurring: (id) => ipcRenderer.invoke('finance-delete-recurring', id),
+
+    financeCreateTransaction: (data) => ipcRenderer.invoke('finance-create-transaction', data),
+    financeUpdateTransaction: (data) => ipcRenderer.invoke('finance-update-transaction', data),
+    financeDeleteTransaction: (id) => ipcRenderer.invoke('finance-delete-transaction', id),
+
+    financeAddWidget: (data) => ipcRenderer.invoke('finance-add-widget', data),
+    financeUpdateWidget: (data) => ipcRenderer.invoke('finance-update-widget', data),
+    financeRemoveWidget: (id) => ipcRenderer.invoke('finance-remove-widget', id),
+    financeReorderWidgets: (ids) => ipcRenderer.invoke('finance-reorder-widgets', ids),
+
+    financeDemoFill: () => ipcRenderer.invoke('finance-demo-fill'),
+    financeDemoClear: () => ipcRenderer.invoke('finance-demo-clear'),
+    // board (Miro)
+    getBoards: () => ipcRenderer.invoke('get-boards'),
+    createBoard: (d) => ipcRenderer.invoke('create-board', d),
+    renameBoard: (d) => ipcRenderer.invoke('rename-board', d),
+    deleteBoard: (id) => ipcRenderer.invoke('delete-board', id),
+    getBoardItems: (boardId) => ipcRenderer.invoke('get-board-items', boardId),
+    saveBoard: (d) => ipcRenderer.invoke('save-board', d),
+    importData: () => ipcRenderer.invoke('import-data'),
+    showContextMenu: (data) => ipcRenderer.invoke('show-context-menu', data),
+    openExternal: (url) => ipcRenderer.invoke('open-external', url),
+    onContextMenuAction: (callback) => { ipcRenderer.on('context-menu-action', (event, action, id) => callback(action, id)); },
+    registerShortcuts: () => ipcRenderer.send('register-shortcuts'),
+    // reports
+    getReportsPath: () => ipcRenderer.invoke('get-reports-path'),
+    captureWindow: () => ipcRenderer.invoke('capture-window'),
+    readImageBase64: (url) => ipcRenderer.invoke('read-image-base64', url),
+    submitReport: (payload) => ipcRenderer.invoke('submit-report', payload),
+    cleanReports: (days) => ipcRenderer.invoke('clean-reports', days),
+    onShortcut: (channel, callback) => {
+        const valid = ['shortcut-new-note', 'shortcut-save', 'shortcut-search', 'shortcut-quick-note'];
+        if (valid.includes(channel)) ipcRenderer.on(channel, (event, ...args) => callback(...args));
+    }
+});

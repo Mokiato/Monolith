@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; connect-src 'none';">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MONOLITH</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+        <!-- ЭКРАН ВХОДА / РЕГИСТРАЦИИ -->
+    <div id="authScreen" class="auth-screen">
+        <div class="auth-card">
+            <h1><span class="app-logo-icon">⬛</span> MONOLITH</h1>
+            <div id="authUsersList" class="auth-users"></div>
+            <form id="loginForm" class="hidden">
+                <h3 id="loginNick" style="margin-bottom:15px;"></h3>
+                <div class="form-group"><label>Пароль или PIN</label><input type="password" id="loginPassword" placeholder="Введите пароль или PIN"></div>
+                <div id="loginError" class="auth-error"></div>
+                <button type="submit" class="btn-primary modal-submit">Войти</button>
+                <button type="button" id="backToUsersBtn" class="btn-secondary modal-submit">← Другой пользователь</button>
+            </form>
+            <form id="registerForm" class="hidden">
+                <div class="form-group"><label>Логин</label><input type="text" id="regLogin" placeholder="3-20 символов: a-z, 0-9, _"></div>
+                <div class="form-group"><label>Никнейм</label><input type="text" id="regNick" placeholder="Как вас называть?"></div>
+                <div class="form-group"><label>Пароль</label><input type="password" id="regPassword" placeholder="Минимум 4 символа"></div>
+                <div class="form-group"><label>Подтверждение пароля</label><input type="password" id="regPassword2"></div>
+                <div id="regError" class="auth-error"></div>
+                <button type="submit" class="btn-primary modal-submit">Создать аккаунт</button>
+            </form>
+            <div class="auth-links">
+                <button id="showRegisterBtn" class="link-btn">Регистрация</button>
+                <button id="showUsersBtn" class="link-btn hidden">← К списку пользователей</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="app-container">
+        <header class="top-bar">
+            <div class="top-bar-left">
+                <h1><span class="app-logo-icon">⬛</span> MONOLITH</h1>
+            </div>
+            <div class="top-bar-right">
+                <button id="cityBtn" class="btn-icon-top hidden" title="Фокусировка">🎯</button>
+                <button id="userPlate" class="user-plate hidden" title="Профиль">
+                    <img id="plateAvatar" class="plate-avatar" alt="">
+                    <span id="plateNick" class="plate-nick"></span>
+                    <span id="plateLevel" class="plate-level">1</span>
+                    <span class="plate-bar"><span id="plateBarFill" class="plate-bar-fill"></span></span>
+                </button>
+                <button id="exportDataBtn" class="btn-icon-top" title="Экспорт всех данных в файл">⬇</button>
+                <button id="exportMdAllBtn" class="btn-icon-top" title="Экспорт всех заметок в Markdown">📝</button>
+                <button id="importDataBtn" class="btn-icon-top" title="Импорт данных из файла">⬆</button>
+                <div class="clock-widget" id="clockWidget">
+                    <span id="currentTime">00:00</span>
+                    <span id="currentDate">01.01.2026</span>
+                </div>
+                <button id="themeToggle" class="theme-btn-top">
+                    <span id="themeIcon">🌙</span> <span id="themeText">Тёмная</span>
+                </button>
+            </div>
+        </header>
+
+        <div class="main-layout">
+            <aside class="sidebar">
+                <button id="toggleSidebarBtn" title="Скрыть боковую панель">◀</button>
+                <nav class="sidebar-nav">
+                    <button class="nav-btn active" data-tab="notes"><span class="nav-ico">📝</span><span class="nav-lbl">Записки</span></button>
+                    <button class="nav-btn" data-tab="calendar"><span class="nav-ico">📅</span><span class="nav-lbl">Календарь</span></button>
+                    <button class="nav-btn" data-tab="board"><span class="nav-ico">📋</span><span class="nav-lbl">Доска</span></button>
+                    <button class="nav-btn" data-tab="finance"><span class="nav-ico">💰</span><span class="nav-lbl">Финансы</span></button>
+                    <button class="nav-btn" data-tab="extensions"><span class="nav-ico">🧩</span><span class="nav-lbl">Дополнения</span></button>
+                </nav>
+                <button id="collapsedSearchBtn" class="collapsed-search-btn" title="Поиск">🔍</button>
+                <div class="sidebar-content" id="notes-sidebar">
+                    <div class="categories-header">
+                        <span>Категории</span>
+                        <button id="addRootCategoryBtn" class="btn-icon" title="Добавить категорию">+</button>
+                    </div>
+                    <div class="search-container" style="margin-bottom: 15px;">
+                        <input type="text" id="globalSearch" placeholder="🔍 Поиск по всем заметкам..." style="width: 100%; padding: 8px 10px; background: var(--bg-hover); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-main);">
+                    </div>
+                    <div class="tags-container" id="tagsContainer" style="margin-bottom: 15px;">
+                        <div class="tags-header">
+                            <span>Теги</span>
+                            <button id="clearTagFilter" class="btn-icon hidden" title="Сбросить фильтр" style="width:20px;height:20px;font-size:12px;">✕</button>
+                        </div>
+                        <div class="tags-list" id="tagsList"></div>
+                    </div>
+                    <div class="categories" id="categoriesList"></div>
+                    <div class="sidebar-bottom-row">
+                        <button id="reportBtn" class="sidebar-report-btn" title="Сообщить о баге или предложить идею">!</button>
+                        <button id="authorBtn" class="sidebar-author-btn">© Автор</button>
+                    </div>
+                </div>
+            </aside>
+            <main class="work-area">
+                <div id="work-notes" class="work-content active">
+                    <div class="work-header">
+                        <div class="work-title-group">
+                            <button id="backBtn" class="btn-back" title="Назад">←</button>
+                            <div>
+                                <h2 id="notesFolderTitle">Все</h2>
+                                <p class="subtitle" id="notesFolderSubtitle">Категория "Все"</p>
+                            </div>
+                        </div>
+                        <div class="work-header-controls">
+                            <div class="view-toggle">
+                                <button id="viewListBtn" class="view-btn active" title="Список">☰</button>
+                                <button id="viewGridBtn" class="view-btn" title="Плитка">▦</button>
+                            </div>
+                            <select id="sortSelect" class="sort-select" title="Сортировка">
+                                <option value="updated">🕒 По дате</option>
+                                <option value="alpha">🔤 По алфавиту</option>
+                            </select>
+                            <button id="createFolderBtn" class="btn-secondary">📁 Создать папку</button>
+                            <button id="createNoteBtn" class="btn-primary">📄 Создать</button>
+                        </div>
+                    </div>
+                    <div id="notesFolderView" class="folder-notes-list view-list"></div>
+
+                    <!-- Редактор заметок / Note editor -->
+                    <div id="noteEditorView" class="hidden">
+                        <div class="work-header">
+                            <div class="work-title-group">
+                                <button id="editorBackBtn" class="btn-back">←</button>
+                                <h2>Редактирование</h2>
+                            </div>
+                            <div class="editor-toolbar">
+                                <span id="editorStatus" style="font-size: 13px; color: var(--text-muted); margin-right: auto;">Готово</span>
+                                <span id="editorCount" class="editor-count">0 слов · 0 символов</span>
+                                <button id="saveNoteBtn">💾 Сохранить</button>
+                                <button id="saveTemplateBtn" title="Сохранить копию заметки в папку «Шаблоны»">📑 В шаблон</button>
+                                <button id="zenModeBtn" title="Дзен-режим (Esc — выход)">🧘 Дзен</button>
+                                <button id="noteSearchBtn" title="Поиск и замена в заметке">🔍 Поиск</button>
+                                <button id="mdExportBtn" title="Экспорт заметки в Markdown">⬇ MD</button>
+                                <button id="deleteNoteBtn">🗑 Удалить</button>
+                                <button id="closeEditorBtn" title="Закрыть" aria-label="Закрыть заметку">✕</button>
+                            </div>
+                        </div>
+                        <div class="editor-layout">
+                <div class="editor-main">
+                    <!-- Обложка заметки -->
+                    <div id="noteCoverWrap" class="note-cover-wrap hidden">
+                        <div id="noteCover" class="note-cover"></div>
+                        <div class="cover-controls">
+                            <button id="coverChangeBtn">🖼️ Изменить</button>
+                            <button id="coverMoveBtn">↥ Переместить</button>
+                            <button id="coverDeleteBtn">✕ Удалить</button>
+                        </div>
+                    </div>
+                    <button id="addCoverBtn" class="add-cover-btn hidden">🖼️ Добавить обложку</button>
+
+                    <div class="editor-title-row">
+                        <span id="editorTitleIcon" class="editor-title-icon">📄</span>
+                        <input type="text" id="noteEditorTitle" class="editor-title" placeholder="Заголовок">
+                        <button id="editNoteBtn" class="title-edit-btn" title="Редактировать">✏️</button>
+                    </div>
+                    <input type="text" id="noteEditorDesc" maxlength="100" placeholder="Краткое описание (до 100 символов)...">
+                    <div id="noteEditorContent" class="editor-content" contenteditable="true"></div>
+                            </div>
+                            <aside class="editor-sidebar">
+                                <div class="sidebar-section">
+                                    <h4>Шрифт</h4>
+                        <select id="fontSizeSelect" class="sort-select" style="width:100%;"></select>
+                                </div>
+                                <div class="sidebar-section">
+                                    <h4>Формат</h4>
+                                    <div class="toolbar-grid">
+                                        <button class="tool-btn" data-command="justifyLeft" title="По левому краю">≡</button>
+                                        <button class="tool-btn" data-command="justifyCenter" title="По центру">≡</button>
+                                        <button class="tool-btn" data-command="justifyRight" title="По правому краю">≡</button>
+                                    </div>
+                                </div>                                <div class="sidebar-section">
+                                    <h4>Вставки</h4>
+                                    <div class="toolbar-grid">
+                                        <button class="tool-btn" id="sidebarTableBtn" title="Таблица">▦</button>
+                                        <button class="tool-btn" id="sidebarLinkBtn" title="Ссылка">🔗</button>
+                                        <button class="tool-btn" id="sidebarImageBtn" title="Изображение">🖼️</button>
+                                        <button class="tool-btn" id="sidebarChecklistBtn" title="Чек-лист">☑</button>
+                                        <button class="tool-btn" data-command="removeFormat" title="Очистить стиль">🚫</button>
+                                    </div>
+                                </div>
+                                <div class="sidebar-section">
+                                    <h4>Цвет текста</h4>
+                                    <div class="color-palette" id="textColorPalette">
+                                        <div class="color-swatch" style="background:#1f1f1f" data-color="#1f1f1f"></div>
+                                        <div class="color-swatch" style="background:#e74c3c" data-color="#e74c3c"></div>
+                                        <div class="color-swatch" style="background:#e67e22" data-color="#e67e22"></div>
+                                        <div class="color-swatch" style="background:#f1c40f" data-color="#f1c40f"></div>
+                                        <div class="color-swatch" style="background:#2ecc71" data-color="#2ecc71"></div>
+                                        <div class="color-swatch" style="background:#3498db" data-color="#3498db"></div>
+                                        <div class="color-swatch" style="background:#9b59b6" data-color="#9b59b6"></div>
+                                        <div class="color-swatch" style="background:#ecf0f1" data-color="#ecf0f1"></div>
+                                    </div>
+                                </div>
+                            </aside>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Календарь / Calendar -->
+                <div id="work-calendar" class="work-content hidden">
+                    <div class="calendar-header-nav">
+                        <div>
+                            <h2 id="calendarMonthTitle">Август 2026</h2>
+                            <p class="subtitle">Планирование по дням</p>
+                        </div>
+                        <div class="calendar-controls">
+                            <button id="prevMonthBtn" class="btn-nav">◀</button>
+                            <button id="nextMonthBtn" class="btn-nav">▶</button>
+                            <button id="addTaskBtn" class="btn-primary">+ Добавить задачу</button>
+                        </div>
+                    </div>
+                                        <!-- Панель задач без даты (бэклог) -->
+                    <div id="undatedTasksPanel" class="undated-tasks-panel" style="display: none;">
+                        <h4 style="margin: 0 0 12px 0; color: var(--text-muted); font-size: 14px;">📌 Задачи без даты (бэклог)</h4>
+                        <div id="undatedTasksList" class="folder-notes-list view-list"></div>
+                    </div>
+                    <div class="calendar-wrapper">
+                        <div class="calendar-grid-large" id="mainCalendarGrid"></div>
+                        <div class="timeline-container" id="timelineContainer">
+                            <div class="timeline-tasks" id="timelineTasks"></div>
+                        </div>
+                        <div class="tasks-list-container" id="selectedDayTasks">
+                            <h4>Запланированные задачи</h4>
+                            <div id="tasksList"><p class="empty-state">На этот день пока ничего не запланировано.</p></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Доска / Miro board -->
+                <div id="work-board" class="work-content hidden">
+                    <div id="boardsListView">
+                        <div class="work-header">
+                            <div class="work-title-group">
+                                <div>
+                                    <h2>Доски</h2>
+                                    <p class="subtitle">Бесконечные холсты для идей</p>
+                                </div>
+                            </div>
+                            <div class="work-header-controls">
+                                <button id="createBoardBtn" class="btn-primary">📋 Создать доску</button>
+                            </div>
+                        </div>
+                        <div id="boardsList" class="boards-list"></div>
+                    </div>
+                    <div id="boardCanvasView" class="hidden">
+                        <div class="work-header">
+                            <div class="work-title-group">
+                                <button id="boardBackBtn" class="btn-back">←</button>
+                                <h2 id="boardTitle">Доска</h2>
+                            </div>
+                            <div class="editor-toolbar">
+                                <button id="copyBoardBtn" class="btn-secondary" title="Скопировать доску как изображение">📷 Копировать</button>
+                                <label class="board-snap-lbl" title="Выравнивать объекты по другим объектам"><input type="checkbox" id="boardSnapChk" checked> Привязка</label>                                <span id="boardZoomLabel" style="font-size:13px; color:var(--text-muted); margin-left:12px;">100%</span>
+                                <button id="zoomOutBtn">−</button>
+                                <button id="zoomInBtn">+</button>
+                                <button id="zoomFitBtn" title="Сбросить масштаб">⤾</button>
+                            </div>
+                        </div>
+                        <div id="boardCanvasWrap" class="board-canvas-wrap">
+                            <div id="boardCanvas" class="board-canvas"></div>
+                            <div id="boardTools" class="board-tools"></div>
+                        </div>
+                    </div>
+                    <div id="boardKanbanView" class="hidden">
+                        <div class="work-header">
+                            <div class="work-title-group">
+                                <button id="kanbanBackBtn" class="btn-back">←</button>
+                                <h2 id="kanbanTitle">Доска</h2>
+                            </div>
+                            <div class="editor-toolbar">
+                                <input type="text" id="kanbanSearch" placeholder="🔍 Поиск по карточкам..." style="width:180px;padding:6px 10px;background:var(--bg-hover);border:1px solid var(--border-color);border-radius:6px;color:var(--text-main);">
+                                <select id="kanbanFilterPrio" class="sort-select" title="Фильтр по приоритету">
+                                    <option value="">Приоритет: любой</option>
+                                    <option value="high">🔴 Высокий</option>
+                                    <option value="mid">🟡 Средний</option>
+                                    <option value="low">🟢 Низкий</option>
+                                </select>
+                                <input type="text" id="kanbanFilterTag" placeholder="#метка" style="width:90px;padding:6px 8px;background:var(--bg-hover);border:1px solid var(--border-color);border-radius:6px;color:var(--text-main);">
+                                <label class="board-snap-lbl" title="Показать только просроченные"><input type="checkbox" id="kanbanOverdueChk"> Просроченные</label>
+                            </div>
+                        </div>
+                        <div id="kanbanContent" class="kanban-wrap"></div>
+                    </div>
+                </div>
+
+                <!-- Дополнения (расширения) -->
+                <div id="work-extensions" class="work-content hidden">
+                    <div id="extensionsListView">
+                        <div class="work-header">
+                            <div class="work-title-group">
+                                <div>
+                                    <h2>Дополнения</h2>
+                                    <p class="subtitle">Дополнительные инструменты и функции</p>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="extensionsList" class="extensions-list">
+                            <div class="extension-item" data-extension="graph">
+                                <span class="extension-icon">🕸</span>
+                                <div class="extension-info">
+                                    <div class="extension-title">Граф</div>
+                                    <div class="extension-desc">Визуализация связей между заметками (wiki-ссылки)</div>
+                                </div>
+                                <span class="extension-arrow">→</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="extensionsGraphView" class="hidden">
+                        <div class="work-header">
+                            <div class="work-title-group">
+                                <button id="graphBackBtn" class="btn-back">←</button>
+                                <div>
+                                    <h2>Граф</h2>
+                                    <p class="subtitle">Связи между заметками</p>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="graph-canvas-wrap">
+                            <canvas id="graphCanvas" style="width:100%;height:100%;display:block;cursor:grab;"></canvas>
+                        </div>
+                    </div>
+                </div>
+                <!-- Финансы -->
+<div id="work-finance" class="work-content hidden">
+    <div class="finance-subtabs">
+        <button class="finance-subtab active" data-ftab="dashboard">Главная</button>
+        <button class="finance-subtab" data-ftab="income">Пополнения</button>
+        <button class="finance-subtab" data-ftab="expenses">Траты</button>
+        <button class="finance-subtab" data-ftab="budget">Бюджет</button>
+        <button class="finance-subtab" data-ftab="settings">Настройки</button>
+    </div>
+
+    <div id="financeDashboard" class="finance-pane">
+        <div class="finance-toolbar">
+            <button id="addFinanceWidgetBtn" class="btn-secondary">+ Добавить виджет</button>
+            <button id="addFinanceTxBtn" class="btn-primary">+ Добавить операцию</button>
+            <button id="finReportBtn" class="btn-secondary">📄 Отчёт</button>
+            <button id="finExportCsvBtn" class="btn-secondary">⬇ CSV</button>
+        </div>
+
+        <div class="fin-quick-add hidden" id="finQuickAdd">
+            <span class="fin-quick-label">⚡ Быстрая трата</span>
+            <input type="date" id="finQuickDate" title="Дата траты">
+            <input type="text" id="finQuickAmount" placeholder="Сумма">
+            <select id="finQuickAccount"></select>
+            <select id="finQuickParentCategory" title="Группа"></select>
+            <select id="finQuickCategory" title="Подкатегория"></select>
+            <select id="finQuickSubCategory" title="Подподкатегория" style="display:none;"></select>
+            <button type="button" id="finQuickExpenseBtn" class="btn-primary">Списать</button>
+        </div>
+
+        <div id="financeWidgetsGrid" class="finance-widgets-grid"></div>
+    </div>
+
+    <div id="financeIncome" class="finance-pane hidden">
+        <div id="financeIncomeBody"></div>
+    </div>
+
+    <div id="financeExpenses" class="finance-pane hidden">
+        <div id="financeExpensesBody"></div>
+    </div>
+
+    <div id="financeBudget" class="finance-pane hidden">
+        <div id="financeBudgetBody"></div>
+    </div>
+        <div id="financeSettings" class="finance-pane hidden">
+        <div id="financeSettingsBody"></div>
+    </div>
+</div>
+            </main>
+        </div>
+    </div>
+
+    <div id="noteModal" class="modal hidden">
+        <div class="modal-content">
+            <h3>Создать</h3>
+            <form id="noteForm">
+                <div class="form-group"><label>Название</label><input type="text" id="noteModalTitle" placeholder="Введите название..." required></div>
+                <div class="form-group"><label>Категория / Папка</label><select id="noteModalCategory" class="modal-select"></select></div>
+                    <div class="form-group">
+                        <label>Цвет</label>
+                        <div class="color-picker" id="noteColorPicker">
+                        <input type="radio" name="noteColor" value="#800000" id="nc1"> <label for="nc1" class="color-dot burgundy"></label>
+                        <input type="radio" name="noteColor" value="#e74c3c" id="nc2"> <label for="nc2" class="color-dot red"></label>
+                        <input type="radio" name="noteColor" value="#e67e22" id="nc3"> <label for="nc3" class="color-dot orange"></label>
+                        <input type="radio" name="noteColor" value="#f1c40f" id="nc4"> <label for="nc4" class="color-dot yellow"></label>
+                        <input type="radio" name="noteColor" value="#a3e635" id="nc5"> <label for="nc5" class="color-dot lime"></label>
+                        <input type="radio" name="noteColor" value="#2ecc71" id="nc6"> <label for="nc6" class="color-dot green"></label>
+                        <input type="radio" name="noteColor" value="#15803d" id="nc7"> <label for="nc7" class="color-dot dgreen"></label>
+                        <input type="radio" name="noteColor" value="#1abc9c" id="nc8"> <label for="nc8" class="color-dot teal"></label>
+                        <input type="radio" name="noteColor" value="#38bdf8" id="nc9"> <label for="nc9" class="color-dot sky"></label>
+                        <input type="radio" name="noteColor" value="#2563eb" id="nc10" checked> <label for="nc10" class="color-dot dblue"></label>
+                        <input type="radio" name="noteColor" value="#d946ef" id="nc11"> <label for="nc11" class="color-dot magenta"></label>
+                        <input type="radio" name="noteColor" value="#9b59b6" id="nc12"> <label for="nc12" class="color-dot purple"></label>
+                    </div>
+                </div>
+                <div class="form-group"><label>Выберите иконку</label><div class="icon-picker" id="noteIconPicker"></div></div>
+                <button type="submit" class="btn-primary modal-submit">Создать</button>
+            </form>
+            <span class="close-modal close-note-modal">&times;</span>
+        </div>
+    </div>
+    <div id="boardModal" class="modal hidden">
+        <div class="modal-content">
+            <h3>Создать новую доску</h3>
+            <form id="boardForm">
+                <div class="form-group"><label>Название доски</label><input type="text" id="boardModalName" placeholder="Например: Проект X" required></div>
+                <div class="form-group">
+                    <label>Тип доски</label>
+                    <div class="report-type-row">
+                        <button type="button" id="boardKindCanvas" class="report-type-btn active">🎨 Холст</button>
+                        <button type="button" id="boardKindKanban" class="report-type-btn">📋 Канбан</button>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Цвет</label>
+                    <div class="color-picker" id="boardColorPicker">
+                        <input type="radio" name="boardColor" value="#800000" id="bc1"> <label for="bc1" class="color-dot burgundy"></label>
+                        <input type="radio" name="boardColor" value="#e74c3c" id="bc2" checked> <label for="bc2" class="color-dot red"></label>
+                        <input type="radio" name="boardColor" value="#e67e22" id="bc3"> <label for="bc3" class="color-dot orange"></label>
+                        <input type="radio" name="boardColor" value="#f1c40f" id="bc4"> <label for="bc4" class="color-dot yellow"></label>
+                        <input type="radio" name="boardColor" value="#a3e635" id="bc5"> <label for="bc5" class="color-dot lime"></label>
+                        <input type="radio" name="boardColor" value="#2ecc71" id="bc6"> <label for="bc6" class="color-dot green"></label>
+                        <input type="radio" name="boardColor" value="#15803d" id="bc7"> <label for="bc7" class="color-dot dgreen"></label>
+                        <input type="radio" name="boardColor" value="#1abc9c" id="bc8"> <label for="bc8" class="color-dot teal"></label>
+                        <input type="radio" name="boardColor" value="#38bdf8" id="bc9"> <label for="bc9" class="color-dot sky"></label>
+                        <input type="radio" name="boardColor" value="#2563eb" id="bc10"> <label for="bc10" class="color-dot dblue"></label>
+                        <input type="radio" name="boardColor" value="#d946ef" id="bc11"> <label for="bc11" class="color-dot magenta"></label>
+                        <input type="radio" name="boardColor" value="#9b59b6" id="bc12"> <label for="bc12" class="color-dot purple"></label>
+                    </div>
+                </div>
+                <div class="form-group"><label>Иконка</label><div class="icon-picker" id="boardIconPicker"></div></div>
+                <button type="submit" class="btn-primary modal-submit">Создать доску</button>
+            </form>
+            <span class="close-modal close-board-modal">&times;</span>
+        </div>
+    </div>
+
+    <div id="categoryModal" class="modal hidden">
+        <div class="modal-content">
+            <h3 id="catModalTitle">Создать новую категорию</h3>
+            <form id="categoryForm">
+                <div class="form-group"><label>Название папки</label><input type="text" id="catModalName" placeholder="Введите название..." required></div>
+                <div class="form-group"><label>Иконка папки</label><div class="icon-picker" id="catIconPicker"></div></div>
+                <button type="submit" class="btn-primary modal-submit">Создать папку</button>
+            </form>
+            <span class="close-modal close-cat-modal">&times;</span>
+        </div>
+    </div>
+
+    <div id="editModal" class="modal hidden">
+        <div class="modal-content">
+            <h3 id="editModalTitle">Редактировать</h3>
+            <form id="editForm">
+                <div class="form-group"><label>Название</label><input type="text" id="editModalName" placeholder="Введите название..." required></div>
+                <div class="form-group" id="editColorGroup">
+                    <label>Цвет</label>
+                                        <div class="color-picker" id="editColorPicker">
+                        <input type="radio" name="editColor" value="#800000" id="ec1"> <label for="ec1" class="color-dot burgundy"></label>
+                        <input type="radio" name="editColor" value="#e74c3c" id="ec2"> <label for="ec2" class="color-dot red"></label>
+                        <input type="radio" name="editColor" value="#e67e22" id="ec3"> <label for="ec3" class="color-dot orange"></label>
+                        <input type="radio" name="editColor" value="#f1c40f" id="ec4"> <label for="ec4" class="color-dot yellow"></label>
+                        <input type="radio" name="editColor" value="#a3e635" id="ec5"> <label for="ec5" class="color-dot lime"></label>
+                        <input type="radio" name="editColor" value="#2ecc71" id="ec6"> <label for="ec6" class="color-dot green"></label>
+                        <input type="radio" name="editColor" value="#15803d" id="ec7"> <label for="ec7" class="color-dot dgreen"></label>
+                        <input type="radio" name="editColor" value="#1abc9c" id="ec8"> <label for="ec8" class="color-dot teal"></label>
+                        <input type="radio" name="editColor" value="#38bdf8" id="ec9"> <label for="ec9" class="color-dot sky"></label>
+                        <input type="radio" name="editColor" value="#2563eb" id="ec10" checked> <label for="ec10" class="color-dot dblue"></label>
+                        <input type="radio" name="editColor" value="#d946ef" id="ec11"> <label for="ec11" class="color-dot magenta"></label>
+                        <input type="radio" name="editColor" value="#9b59b6" id="ec12"> <label for="ec12" class="color-dot purple"></label>
+                    </div>
+                </div>
+                <div class="form-group" id="editCategoryGroup">
+                    <label id="editCategoryLabel">Папка</label>
+                    <select id="editCategorySelect" class="modal-select"></select>
+                </div>
+                <div class="form-group">
+                    <label>Иконка</label>
+                    <div class="icon-picker" id="editIconPicker"></div>
+                </div>
+                <button type="submit" class="btn-primary modal-submit">Сохранить изменения</button>
+            </form>
+            <div style="display:flex; justify-content:flex-start; margin-top:12px;">
+                <button type="button" id="editDeleteBtn" class="wipe-btn">🗑 Удалить</button>
+            </div>
+            <span class="close-modal close-edit-modal">&times;</span>
+        </div>
+    </div>
+
+    <div id="taskModal" class="modal hidden">
+        <div class="modal-content">
+            <h3>Создать новую задачу</h3>
+            <form id="taskForm">
+                <div class="form-group">
+                    <label>Название задачи</label>
+                    <input type="text" id="taskTitle" placeholder="Например: Встреча с командой" required>
+                </div>
+                <div class="form-group">
+                    <label>Дата</label>
+                    <input type="date" id="taskDate">
+                </div>
+                <label class="check-row"><input type="checkbox" id="taskHasTime" checked> Указать время</label>
+                <div class="modal-row" id="taskTimeRow">
+                    <div class="form-group"><label>Время начала</label><input type="time" id="taskStart"></div>
+                    <div class="form-group"><label>Время окончания</label><input type="time" id="taskEnd"></div>
+                </div>
+                <div class="form-group">
+                    <label>Напомнить за (минут, 0 — выключено)</label>
+                    <input type="number" id="taskRemind" min="0" max="720" value="10">
+                </div>
+                <div class="form-group">
+                    <label>Цвет дела</label>
+                                        <div class="color-picker">
+                        <input type="radio" name="taskColor" value="#800000" id="c1"> <label for="c1" class="color-dot burgundy"></label>
+                        <input type="radio" name="taskColor" value="#e74c3c" id="c2" checked> <label for="c2" class="color-dot red"></label>
+                        <input type="radio" name="taskColor" value="#e67e22" id="c3"> <label for="c3" class="color-dot orange"></label>
+                        <input type="radio" name="taskColor" value="#f1c40f" id="c4"> <label for="c4" class="color-dot yellow"></label>
+                        <input type="radio" name="taskColor" value="#a3e635" id="c5"> <label for="c5" class="color-dot lime"></label>
+                        <input type="radio" name="taskColor" value="#2ecc71" id="c6"> <label for="c6" class="color-dot green"></label>
+                        <input type="radio" name="taskColor" value="#15803d" id="c7"> <label for="c7" class="color-dot dgreen"></label>
+                        <input type="radio" name="taskColor" value="#1abc9c" id="c8"> <label for="c8" class="color-dot teal"></label>
+                        <input type="radio" name="taskColor" value="#38bdf8" id="c9"> <label for="c9" class="color-dot sky"></label>
+                        <input type="radio" name="taskColor" value="#2563eb" id="c10"> <label for="c10" class="color-dot dblue"></label>
+                        <input type="radio" name="taskColor" value="#d946ef" id="c11"> <label for="c11" class="color-dot magenta"></label>
+                        <input type="radio" name="taskColor" value="#9b59b6" id="c12"> <label for="c12" class="color-dot purple"></label>
+                    </div>
+                </div>
+                <div class="form-group"><label>Описание</label><textarea id="taskDesc" rows="3" placeholder="Дополнительная информация о задаче..."></textarea></div>
+                <button type="submit" class="btn-primary modal-submit">Добавить</button>
+            </form>
+            <span class="close-modal close-task-modal">&times;</span>
+        </div>
+    </div>
+
+    <div id="taskViewModal" class="modal hidden">
+        <div class="modal-content">
+            <h3 id="taskViewTitle">Просмотр задачи</h3>
+            <div id="taskViewBody" style="margin-bottom: 20px;">
+                <p><strong>Время:</strong> <span id="tvTime">-</span></p>
+                <p><strong>Описание:</strong> <span id="tvDesc">-</span></p>
+            </div>
+            <div style="display:flex; gap:10px; justify-content: flex-end; border-top:1px solid var(--border-color); padding-top:20px;">
+                <button id="taskViewEditBtn" class="btn-primary" style="background:var(--accent-color);">✏️ Редактировать</button>
+                <button id="taskViewDeleteBtn" style="background:transparent; border:1px solid var(--border-color); color:var(--text-muted); padding: 10px 20px; border-radius:6px; cursor:pointer;">🗑️ Удалить</button>
+            </div>
+            <span class="close-modal close-view-modal">&times;</span>
+        </div>
+    </div>
+    <button id="zenExitBtn">✕ Выйти из дзен-режима (Esc)</button>
+    <!-- ПРОФИЛЬ -->
+    <div id="profileModal" class="modal hidden">
+        <div class="modal-content" style="max-width:640px;">
+            <h3>Профиль</h3>
+            <div class="profile-top">
+                <div class="profile-avatar-wrap">
+                    <img id="profileAvatar" class="profile-avatar" alt="">
+                    <button id="changeAvatarBtn" class="btn-secondary">Сменить аватар</button>
+                </div>
+                <div class="profile-info">
+                    <div id="profileNick" class="profile-nick"></div>
+                    <div id="profileLogin" class="profile-login"></div>
+                    <div id="profileRank" class="profile-rank"></div>
+                    <div class="plate-bar big"><span id="profileBarFill" class="plate-bar-fill"></span></div>
+                    <div id="profileXp" class="profile-xp"></div>
+                    <div id="profileStreak" class="profile-xp"></div>
+                </div>
+            </div>
+            <h4 style="margin:15px 0 10px;">Достижения <span id="achCounter" style="color:var(--text-muted); font-size:13px; font-weight:400;"></span></h4>
+            <div id="achievementsGrid" class="achievements-grid"></div>
+            <div style="margin:15px 0 10px;">
+                <button id="openCityBtn" class="btn-primary hidden" style="width:100%; padding:12px; font-size:16px;">🏙 Мой город</button>
+            </div>
+            <div style="margin:15px 0 10px;">
+                <button id="settingsBtn" class="btn-secondary" style="width:100%; padding:12px; font-size:15px;">⚙ Настройки</button>
+            </div>
+            <h4 style="margin:15px 0 10px;">Безопасность</h4>
+            <div class="form-group"><label>Текущий пароль</label><input type="password" id="curPassword"></div>
+            <div class="modal-row">
+                <div class="form-group"><label>Новый пароль</label><input type="password" id="newPassword"></div>
+                <div class="form-group"><label>PIN (4-6 цифр, пусто — выкл)</label><input type="password" id="newPin" maxlength="6"></div>
+            </div>
+            <button id="saveSecurityBtn" class="btn-secondary">Сохранить безопасность</button>
+            <!-- Блок цвета титула (скрыт до 150 уровня, будет включён в auth.ts) -->
+            <div id="titleColorBlock" class="hidden" style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border-color);">
+                <h4 style="margin:0 0 6px;">🎨 Цвет титула и уровня (VIP, 150+)</h4>
+                <p style="color:var(--text-muted); font-size:13px; margin:0 0 8px;">Доступно с 150 уровня. Цвет сохраняется для вашего аккаунта.</p>
+                <div class="title-color-row">
+                    <input type="color" id="titleColorPicker" value="#3b82f6">
+                    <span id="titleColorPreview" style="font-size:15px; font-weight:600;">Абсолютная легенда</span>
+                    <button id="saveTitleColorBtn" class="btn-secondary">Сохранить цвет</button>
+                </div>
+            </div>
+            <div style="display:flex; gap:10px; justify-content:center; align-items:center; margin-top:14px;">
+                <input type="text" id="promoInput" placeholder="Введите промокод" style="width:220px; padding:8px 10px; background:var(--bg-hover); border:1px solid var(--border-color); border-radius:6px; color:var(--text-main);">
+                <button id="promoApplyBtn" class="btn-secondary">🎁 Активировать</button>
+            </div>
+            <div style="display:flex; justify-content:flex-end; margin-top:20px;">
+                <button id="logoutBtn" class="btn-secondary">🚪 Выйти из аккаунта</button>
+            </div>
+            <div style="display:flex; justify-content:center; margin-top:14px;">
+                <button id="wipeAllBtnSettings" class="wipe-btn">☠ Удалить все данные</button>
+            </div>
+            <span class="close-modal close-profile-modal">&times;</span>
+        </div>
+    </div>
+    <!-- ИНФО О ДОСТИЖЕНИИ -->
+    <div id="achInfoModal" class="modal hidden">
+        <div class="modal-content" style="max-width:380px; text-align:center;">
+            <div id="achInfoIcon" style="font-size:40px;">🏆</div>
+            <h3 id="achInfoName" style="margin:10px 0 5px;"></h3>
+            <p id="achInfoDesc" style="color:var(--text-muted); font-size:14px; margin-bottom:12px;"></p>
+            <div style="display:flex; justify-content:center; gap:14px; font-size:13px;">
+                <span id="achInfoExp" style="color:var(--accent-color); font-weight:700;"></span>
+                <span id="achInfoStatus" style="color:var(--text-muted);"></span>
+            </div>
+            <span class="close-modal close-ach-modal">&times;</span>
+        </div>
+    </div>
+
+    <!-- СПРАВОЧНИК УРОВНЕЙ -->
+    <div id="levelsModal" class="modal hidden">
+        <div class="modal-content" style="max-width:520px;">
+            <h3>Все уровни и титулы</h3>
+            <div id="levelsList" class="levels-list"></div>
+            <span class="close-modal close-levels-modal">&times;</span>
+        </div>
+    </div>
+        <!-- О ПРОГРАММЕ -->
+    <div id="aboutModal" class="modal hidden">
+        <div class="modal-content about-content" style="max-width:480px;">
+            <div class="about-title-row">
+                <span class="about-logo">⬛</span>
+                <h3 class="about-title">MONOLITH</h3>
+            </div>
+            <div class="about-version">Личное рабочее пространство · v3.0.26</div>
+            <div class="about-section">
+                <h4>О приложении</h4>
+                <p>MONOLITH — десктопное приложение для заметок, задач и личного роста. Всё хранится локально, на вашем компьютере.</p>
+            </div>
+            <div class="about-section">
+                <h4>Возможности</h4>
+                <p>🏆 Геймификация: 200 уровней, 104 достижения, серии дней</p>
+                <p>🔒 Многопользовательность, пароли, PIN, шифрование</p>
+                <p>Таблицы (Альфа)</p>
+                <p>Записки (Бета)</p>
+                <p>Канбан (Бета)</p>
+                <p>Холст (Бета)</p>
+                <p>Граф (Бета)</p>
+                <p>Календарь (Бета)</p>
+                <p>Финансы (Бета)</p>
+            </div>
+            <div class="about-section">
+                <h4>Технологии</h4>
+                <p>Electron · Node.js · sql.js · esbuild · TypeScript</p>
+            </div>
+            <div class="about-section">
+                <h4>Автор</h4>
+                <p>Создано и развивается для личного использования.</p>
+            </div>
+            <span class="close-modal close-about-modal">&times;</span>
+        </div>
+    </div>
+
+    <!-- Универсальное окно ввода (замена prompt) Промокод:fe43f389vj4e8ggvjd3vssv05vbj -->
+    <div id="promptModal" class="modal hidden">
+        <div class="modal-content" style="max-width:420px;">
+            <h3 id="promptModalTitle">Ввод</h3>
+            <div id="promptModalFields"></div>
+            <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:20px;">
+                <button id="promptCancelBtn" class="btn-secondary">Отмена</button>
+                <button id="promptOkBtn" class="btn-primary">OK</button>
+            </div>
+            <span class="close-modal close-prompt-modal">&times;</span>
+        </div>
+    </div>
+    <!-- ПОИСК И ЗАМЕНА В ЗАМЕТКЕ -->
+    <div id="noteSearchModal" class="modal hidden">
+        <div class="modal-content" style="max-width:420px;">
+            <h3>🔍 Поиск по заметке</h3>
+            <div class="form-group">
+                <label>Найти</label>
+                <input type="text" id="nsQuery" placeholder="Что ищем...">
+            </div>
+            <div class="ns-row">
+                <span id="nsCount" class="ns-count">0 / 0</span>
+                <div style="display:flex; gap:6px;">
+                    <button id="nsPrevBtn" class="btn-secondary" title="Предыдущее совпадение">↑</button>
+                    <button id="nsNextBtn" class="btn-secondary" title="Следующее совпадение">↓</button>
+                </div>
+            </div>
+            <div class="form-group">
+                <label>Заменить на</label>
+                <input type="text" id="nsReplace" placeholder="Текст замены (пусто — удалить)">
+            </div>
+            <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:16px;">
+                <button id="nsReplaceOneBtn" class="btn-secondary">Заменить</button>
+                <button id="nsReplaceAllBtn" class="btn-secondary">Заменить все</button>
+                <button id="nsDoneBtn" class="btn-primary">Готово</button>
+            </div>
+            <span class="close-modal close-ns-modal">&times;</span>
+        </div>
+    </div>
+        <!-- БЫСТРАЯ ЗАМЕТКА (Ctrl+Alt+N) -->
+    <div id="quickNoteModal" class="modal hidden">
+        <div class="modal-content" style="max-width:420px;">
+            <h3>⚡ Быстрая заметка</h3>
+            <div class="form-group"><label>Заголовок (необязательно)</label><input type="text" id="qnTitle" placeholder="Если пусто — название по времени"></div>
+            <div class="form-group"><label>Текст</label><textarea id="qnText" rows="5" placeholder="Запишите мысль... (Ctrl+Enter — сохранить)"></textarea></div>
+            <div style="display:flex; gap:10px; justify-content:flex-end;">
+                <button id="qnCancelBtn" class="btn-secondary">Отмена</button>
+                <button id="qnSaveBtn" class="btn-primary">Сохранить</button>
+            </div>
+            <span class="close-modal close-qn-modal">&times;</span>
+        </div>
+    </div>
+    <!-- СПРАВКА ГОРЯЧИХ КЛАВИШ (Ctrl+/) -->
+    <div id="hotkeysModal" class="modal hidden">
+        <div class="modal-content" style="max-width:520px;">
+            <h3>⌨ Горячие клавиши</h3>
+            <div class="hotkeys-list">
+                <div class="hotkey-row"><span>Новая заметка</span><kbd>Ctrl+N</kbd></div>
+                <div class="hotkey-row"><span>Сохранить заметку</span><kbd>Ctrl+S</kbd></div>
+                <div class="hotkey-row"><span>Поиск по заметкам</span><kbd>Ctrl+F</kbd></div>
+                <div class="hotkey-row"><span>Быстрая заметка</span><kbd>Ctrl+Alt+N</kbd></div>
+                <div class="hotkey-row"><span>Справка по клавишам</span><kbd>Ctrl+/</kbd></div>
+                <div class="hotkey-row"><span>Закрыть окно / выйти из дзена</span><kbd>Esc</kbd></div>
+                <div class="hotkey-row"><span>Вставить скриншот в заметку</span><kbd>Ctrl+V</kbd></div>
+                <div class="hotkey-row"><span>Открыть [[wiki-ссылку]]</span><kbd>Ctrl+клик</kbd></div>
+                <div class="hotkey-row"><span>Доска: отменить / повторить</span><kbd>Ctrl+Z / Ctrl+Y</kbd></div>
+                <div class="hotkey-row"><span>Доска: копия / вставка</span><kbd>Ctrl+C / Ctrl+V</kbd></div>
+                <div class="hotkey-row"><span>Доска: дубликат объекта</span><kbd>Alt+перетаскивание</kbd></div>
+                <div class="hotkey-row"><span>Доска: удалить выделенное</span><kbd>Delete</kbd></div>
+            </div>
+            <span class="close-modal close-hotkeys-modal">&times;</span>
+        </div>
+    </div>
+        <!-- ГОРОД: выбор времени стройки -->
+    <div id="cityBuildModal" class="modal hidden">
+        <div class="modal-content" style="max-width:420px;">
+            <h3>🎯 Фокусировка</h3>
+            <div class="form-group">
+                <label>Над чем работаете?</label>
+                <input type="text" id="cityFocusTaskInput" placeholder="Например: Расписание на завтра" maxlength="100" style="width:100%; padding:8px 10px; background:var(--bg-hover); border:1px solid var(--border-color); border-radius:6px; color:var(--text-main);">
+            </div>
+            <div class="form-group">
+                <label>Таймер (от 10 минут до 12 часов)</label>
+                <div class="city-time-row">
+                    <div class="city-time-col">
+                        <select id="cityHoursSelect" class="sort-select"></select>
+                        <span class="city-time-lbl">часов</span>
+                    </div>
+                    <div class="city-time-sep">:</div>
+                    <div class="city-time-col">
+                        <select id="cityMinutesSelect" class="sort-select"></select>
+                        <span class="city-time-lbl">минут</span>
+                    </div>
+                </div>
+            </div>
+            <div id="citySizeLabel" style="color:var(--text-muted); font-size:13px; margin-bottom:6px;"></div>
+            <div id="cityBonusLabel" class="city-bonus-label"></div>
+            <div style="display:flex; gap:10px; justify-content:flex-end;">
+                <button id="cityCancelBtn" class="btn-secondary">Отмена</button>
+                <button id="cityStartBtn" class="btn-primary">🎯 Начать фокусировку</button>
+            </div>
+            <span class="close-modal close-city-modal">&times;</span>
+        </div>
+    </div>
+        <!-- ГОРОД: карта -->
+    <div id="cityModal" class="modal hidden">
+        <div class="modal-content" style="max-width:760px;">
+            <h3 id="cityModalTitle">🏙 Мой город</h3>
+            <div id="cityStats" class="city-stats"></div>
+            <div id="cityMap" class="city-map"></div>
+            <span class="close-modal close-city-map-modal">&times;</span>
+        </div>
+    </div>
+        <!-- НАСТРОЙКИ -->
+    <div id="settingsModal" class="modal hidden">
+        <div class="modal-content" style="max-width:440px;">
+            <h3>⚙ Настройки</h3>
+            <h4 style="margin:12px 0 6px;">Уведомления</h4>
+            <label class="check-row"><input type="checkbox" id="setNotifyChk" checked> Уведомления об уровнях, XP и достижениях</label>
+            <h4 style="margin:14px 0 6px;">Внешний вид</h4>
+            <div class="settings-row">
+                <span>🎨 Акцентный цвет</span>
+                <div style="display:flex;gap:6px;align-items:center;">
+                    <input type="color" id="setAccentColor" value="#3b82f6" style="width:40px;height:28px;border:1px solid var(--border-color);border-radius:6px;background:transparent;cursor:pointer;">
+                    <button id="setAccentResetBtn" class="btn-secondary">Сбросить</button>
+                </div>
+            </div>
+            <div class="settings-row">
+                <span>🌐 Язык интерфейса</span>
+                <select id="setLangSelect" class="sort-select" style="width:120px;">
+                    <option value="ru">Русский</option>
+                    <option value="en">English</option>
+                </select>
+            </div>
+            <h4 style="margin:14px 0 6px;">Отчёты</h4>
+            <div class="settings-row">
+                <span>🧹 Автоочистка отчётов старше (дней, 0 — выкл)</span>
+                <input type="number" id="setReportDays" min="0" max="365" value="0" style="width:70px;padding:6px 8px;background:var(--bg-hover);border:1px solid var(--border-color);border-radius:6px;color:var(--text-main);">
+            </div>
+            <h4 style="margin:14px 0 6px;">Система</h4>
+            <label class="check-row"><input type="checkbox" id="autostartChk"> Запускать вместе с Windows (в трей)</label>
+            <div style="display:flex; justify-content:center; margin-top:22px;">
+                <button id="wipeAllBtn" class="wipe-btn">☠ Удалить все данные</button>
+            </div>
+            <div style="display:flex; justify-content:flex-end; margin-top:16px;">
+                <button id="settingsSaveBtn" class="btn-primary">💾 Сохранить настройки</button>
+            </div>
+            <span class="close-modal close-settings-modal">&times;</span>
+
+        </div>
+    </div>
+        <!-- КАРТОЧКА КАНБАНА -->
+    <div id="kanbanCardModal" class="modal hidden">
+        <div class="modal-content" style="max-width:560px;">
+            <h3 data-i18n="kc_title">📋 Карточка</h3>
+            <div class="form-group"><label data-i18n="kc_name">Название</label><input type="text" id="kcTitle" placeholder="Название карточки"></div>
+            <div class="form-group"><label data-i18n="kc_desc">Описание</label><textarea id="kcDesc" rows="3" placeholder="Описание задачи..."></textarea></div>
+            <div class="modal-row">
+                <div class="form-group"><label>Ответственный</label><input type="text" id="kcAssignee" placeholder="Имя"></div>
+                <div class="form-group"><label>Приоритет</label>
+                    <select id="kcPriority" class="sort-select">
+                        <option value="">—</option>
+                        <option value="high">🔴 Высокий</option>
+                        <option value="mid">🟡 Средний</option>
+                        <option value="low">🟢 Низкий</option>
+                    </select>
+                </div>
+            </div>
+            <div class="modal-row">
+                <div class="form-group"><label>Метки (через запятую)</label><input type="text" id="kcTags" placeholder="срочно, баг, дизайн"></div>
+                <div class="form-group"><label>Дедлайн</label><input type="datetime-local" id="kcDeadline"></div>
+            </div>
+            <div class="form-group">
+                <label>Подзадачи (чек-лист)</label>
+                <div id="kcChecklist"></div>
+                <button id="kcAddCheckBtn" class="btn-secondary">+ Подзадача</button>
+            </div>
+            <div class="form-group">
+                <label>Вложения</label>
+                <div id="kcFiles"></div>
+                <div style="display:flex;gap:8px;margin-top:6px;">
+                    <button id="kcAttachImgBtn" class="btn-secondary">🖼 Картинка</button>
+                    <button id="kcAttachFileBtn" class="btn-secondary">📎 Файл</button>
+                    <button id="kcAttachNoteBtn" class="btn-secondary">📝 Заметка</button>
+                </div>
+            </div>
+            <div style="display:flex;gap:10px;justify-content:flex-end;">
+                <button id="kcCancelBtn" class="btn-secondary">Отмена</button>
+                <button id="kcSaveBtn" class="btn-primary">Сохранить</button>
+            </div>
+            <span class="close-modal close-kc-modal">&times;</span>
+        </div>
+    </div>
+        <!-- БАГ-РЕПОРТ / ПРЕДЛОЖЕНИЕ -->
+    <div id="reportModal" class="modal hidden">
+        <div class="modal-content" style="max-width:480px;">
+            <h3>📮 Отправить отчёт</h3>
+            <div class="report-type-row">
+                <button id="reportTypeBug" class="report-type-btn active">🐛 Баг</button>
+                <button id="reportTypeSug" class="report-type-btn">💡 Предложение</button>
+            </div>
+            <div class="form-group">
+                <label>Описание</label>
+                <textarea id="reportText" rows="5" placeholder="Опишите проблему или предложение..."></textarea>
+            </div>
+            <div class="form-group">
+                <label>Скриншоты и изображения</label>
+                <div id="reportImages" class="report-images"></div>
+                <div style="display:flex; gap:8px; margin-top:8px;">
+                    <button id="reportAddImgBtn" class="btn-secondary">🖼 Добавить изображение</button>
+                    <button id="reportShotBtn" class="btn-secondary">📸 Скриншот окна</button>
+                </div>
+            </div>
+            <p id="reportPathHint" style="color:var(--text-muted); font-size:12px;"></p>
+            <div style="display:flex; gap:10px; justify-content:flex-end;">
+                <button id="reportCancelBtn" class="btn-secondary">Отмена</button>
+                <button id="reportSendBtn" class="btn-primary">📨 Отправить</button>
+            </div>
+            <span class="close-modal close-report-modal">&times;</span>
+        </div>
+    </div>
+    <!-- Добавить виджет -->
+<div id="addWidgetModal" class="modal hidden">
+    <div class="modal-content" style="max-width:560px;">
+        <h3>Добавить виджет</h3>
+        <div id="addWidgetList" class="widget-pick-list"></div>
+        <span class="close-modal close-add-widget-modal">&times;</span>
+    </div>
+</div>
+
+<!-- Финансовая операция -->
+<div id="financeTxModal" class="modal hidden">
+    <div class="modal-content" style="max-width:520px;">
+        <h3 id="financeTxModalTitle">Добавить операцию</h3>
+
+        <form id="financeTxForm">
+            <input type="hidden" id="finTxId" />
+
+            <div class="form-group">
+                <label>Дата</label>
+                <input type="date" id="finTxDate" required />
+            </div>
+
+            <div class="form-group">
+                <label>Тип</label>
+                <select id="finTxType">
+                    <option value="expense">Расход</option>
+                    <option value="income">Доход</option>
+                    <option value="transfer">Перевод</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label>Сумма</label>
+                <input type="text" id="finTxAmount" placeholder="Например: 1250,50" required />
+            </div>
+
+            <div class="form-group">
+                <label>Счёт</label>
+                <select id="finTxAccount"></select>
+            </div>
+
+            <div class="form-group" id="finTxToAccountWrap" style="display:none;">
+                <label>Счёт назначения</label>
+                <select id="finTxToAccount"></select>
+            </div>
+
+            <div class="form-group" id="finTxCategoryWrap">
+                <label>Категория</label>
+                <select id="finTxCategory"></select>
+            </div>
+
+            <div class="form-group">
+                <label>Комментарий</label>
+                <input type="text" id="finTxComment" maxlength="500" placeholder="Необязательно" />
+            </div>
+
+            <button type="submit" class="btn-primary modal-submit">Сохранить</button>
+        </form>
+
+        <span class="close-modal close-finance-tx-modal">&times;</span>
+    </div>
+</div>
+    <script src="dist/bundle.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

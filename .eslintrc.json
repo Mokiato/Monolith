@@ -1,0 +1,14 @@
+{
+    "root": true,
+    "env": { "browser": true, "node": true, "es2022": true },
+    "parserOptions": { "ecmaVersion": 2022, "sourceType": "module" },
+    "extends": "eslint:recommended",
+    "rules": {
+        "no-unused-vars": ["warn", { "varsIgnorePattern": "^_", "argsIgnorePattern": "^_" }],
+        "no-empty": ["warn", { "allowEmptyCatch": true }]
+    },
+    "overrides": [
+        { "files": ["src/app.js"], "rules": { "no-undef": "off", "no-unused-vars": "off" } }
+    ],
+    "ignorePatterns": ["node_modules/", "src/dist/", "dist/", "*.config.js"]
+}
