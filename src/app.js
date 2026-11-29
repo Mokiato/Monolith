@@ -445,6 +445,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 data = serverData;
                 store.set({ data: data });
             }
+            // 8c: снимок до миграции — первый сейв не тронет неизменённые строки
+            lastNotesSnap = snapRows(data.notes);
+            lastCatsSnap = snapRows(data.categories);
 
             const serverTasks = await api.getTasks();
             if (Array.isArray(serverTasks)) setTasks(serverTasks);
@@ -486,12 +489,66 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // MONOLITH 2.0 (8c): точечные сохранения вместо полной перезаписи.
+    // Шлём только изменённые строки; updated_at больше не сбрасывается всем —
+    // сортировка «По дате» показывает реально последние изменённые заметки.
+    let lastNotesSnap = {};
+    let lastCatsSnap = {};
+    let saveQueue = Promise.resolve();
+    function snapRows(items) {
+        const out = {};
+        (items || []).forEach(x => { out[String(x.id)] = JSON.stringify(x); });
+        return out;
+    }
     async function saveNotesToServer() {
-        try {
-            store.set({ data: data });
-            await api.saveNotes(data);
-            if (typeof bus !== 'undefined') bus.emit('notes:saved', data);
-        } catch (e) { console.error('Save Notes Error:', e); }
+        store.set({ data: data });
+        const hasPointApi = isElectron && window.electronAPI && window.electronAPI.noteUpsert;
+        if (!hasPointApi) {
+            try {
+                await api.saveNotes(data);
+                if (typeof bus !== 'undefined') bus.emit('notes:saved', data);
+            } catch (e) { console.error('Save Notes Error:', e); }
+            return;
+        }
+        saveQueue = saveQueue.then(async () => {
+            const curN = snapRows(data.notes);
+            const curC = snapRows(data.categories);
+            try {
+                for (const c of data.categories) {
+                    const k = String(c.id);
+                    if (lastCatsSnap[k] !== curC[k]) {
+                        const r = await window.electronAPI.categoryUpsert(c);
+                        if (!r || !r.ok) throw new Error('category-upsert failed: ' + k);
+                    }
+                }
+                for (const n of data.notes) {
+                    const k = String(n.id);
+                    if (lastNotesSnap[k] !== curN[k]) {
+                        const r = await window.electronAPI.noteUpsert(n);
+                        if (!r || !r.ok) throw new Error('note-upsert failed: ' + k);
+                    }
+                }
+                for (const k of Object.keys(lastNotesSnap)) {
+                    if (!(k in curN)) {
+                        const r = await window.electronAPI.noteDelete(k);
+                        if (!r || !r.ok) throw new Error('note-delete failed: ' + k);
+                    }
+                }
+                for (const k of Object.keys(lastCatsSnap)) {
+                    if (!(k in curC)) {
+                        const r = await window.electronAPI.categoryDelete({ id: k, mode: 'reparent' });
+                        if (!r || !r.ok) throw new Error('category-delete failed: ' + k);
+                    }
+                }
+                lastNotesSnap = curN;
+                lastCatsSnap = curC;
+                if (typeof bus !== 'undefined') bus.emit('notes:saved', data);
+            } catch (e) {
+                console.error('Save Notes Error:', e);
+                showToast('Не удалось сохранить заметки', true);
+            }
+        });
+        return saveQueue;
     }
 
     async function saveTasksToServer() {

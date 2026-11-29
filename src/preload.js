@@ -22,6 +22,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // data
     getNotes: () => ipcRenderer.invoke('get-notes'),
     saveNotes: (data) => ipcRenderer.invoke('save-notes', data),
+    noteUpsert: (n) => ipcRenderer.invoke('note-upsert', n),
+    noteDelete: (id) => ipcRenderer.invoke('note-delete', id),
+    categoryUpsert: (c) => ipcRenderer.invoke('category-upsert', c),
+    categoryDelete: (p) => ipcRenderer.invoke('category-delete', p),
     getTasks: () => ipcRenderer.invoke('get-tasks'),
     saveTasks: (data) => ipcRenderer.invoke('save-tasks', data),
     uploadImage: () => ipcRenderer.invoke('upload-image'),
