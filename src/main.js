@@ -5508,7 +5508,7 @@ function newsParse(xml, feed) {
     const out = [];
     const itemRe = /<item[\s>][\s\S]*?<\/item>/g;
     let m;
-    while ((m = itemRe.exec(xml)) && out.length < 10) {
+    while ((m = itemRe.exec(xml)) && out.length < 50) {
         const block = m[0];
         const pick = (name) => {
             const t = block.match(new RegExp('<' + name + '[^>]*>([\\s\\S]*?)</' + name + '>'));
@@ -5533,7 +5533,7 @@ ipcMain.handle('news-get', async () => {
     const seen = new Set();
     items = items.filter(x => { const k = x.link.split('?')[0]; if (seen.has(k)) return false; seen.add(k); return true; });
     items.sort((a, b) => b.ts - a.ts);
-    items = items.slice(0, 40);
+    items = items.slice(0, 300);
     if (items.length) {
         newsCache = { ts: Date.now(), items };
         return { ok: true, items };

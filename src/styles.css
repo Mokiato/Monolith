@@ -4350,6 +4350,10 @@ h1, h2 { font-weight: 800; letter-spacing: -0.02em; }
 .auth-avatar, .profile-avatar, .fin-legend-dot { border-radius: 50% !important; }
 
 /* ===== MONOLITH 2.0 home ===== */
+/* MONOLITH 2.0 polish: home side padding 15% */
+#work-home { padding-left: 15%; padding-right: 15%; box-sizing: border-box; }
+@media (max-width: 1200px) { #work-home { padding-left: 8%; padding-right: 8%; } }
+@media (max-width: 900px) { #work-home { padding-left: 4%; padding-right: 4%; } }
 .home-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px; }
 .home-card { background: var(--bg-card); border: 1px solid var(--border-color); padding: 20px; }
 .home-card-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-muted); margin-bottom: 14px; padding-bottom: 8px; border-bottom: 1px solid var(--border-color); }
@@ -4362,11 +4366,12 @@ h1, h2 { font-weight: 800; letter-spacing: -0.02em; }
 .home-task-row .ht-title { cursor: pointer; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-task-row .ht-title:hover { color: var(--accent-color); }
 .home-task-row.done .ht-title { text-decoration: line-through; color: var(--text-muted); }
-.home-shortcuts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; margin-bottom: 20px; }
-.home-shortcut { background: var(--bg-card); border: 1px solid var(--border-color); padding: 24px 16px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--text-main); transition: 0.15s; }
-.home-shortcut:hover { border-color: var(--accent-color); background: var(--bg-hover); }
-.home-shortcut .hs-ico { font-size: 28px; }
-.home-shortcut .hs-lbl { font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; }
+.home-shortcuts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; margin-bottom: 28px; }
+.home-shortcut { background: transparent; border: none; padding: 24px 16px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 14px; color: var(--text-main); transition: transform 0.15s ease; transform: scale(1); outline: none; }
+.home-shortcut:hover { transform: scale(1.08); }
+.home-shortcut:active { transform: scale(0.95); }
+.home-shortcut .hs-ico { font-size: 56px; line-height: 1; }
+.home-shortcut .hs-lbl { font-size: 26px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; }
 .home-news-list { font-size: 13px; color: var(--text-muted); }
 @media (max-width: 900px) {
     .home-grid { grid-template-columns: 1fr; }
@@ -4379,7 +4384,7 @@ body.home-active .sidebar { display: none !important; }
 /* ===== MONOLITH 2.0 page chrome v2 ===== */
 body.bare-page .sidebar { display: none !important; }
 .top-bar-left h1 { cursor: pointer; }
-.hs-img { width: 32px; height: 32px; object-fit: contain; display: block; }
+.hs-img { width: 64px; height: 64px; object-fit: contain; display: block; }
 
 /* ===== MONOLITH 2.0 weather ===== */
 .hw-line { display: flex; align-items: center; gap: 12px; font-size: 15px; color: var(--text-main); }

@@ -1124,7 +1124,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const box = document.getElementById('homeNewsList');
         if (!box) return;
         box.innerHTML = '';
-        const list = newsItems.filter(x => newsFilter === 'all' || x.cat === newsFilter).slice(0, 15);
+        const list = newsItems.filter(x => newsFilter === 'all' || x.cat === newsFilter).slice(0, 100);
         if (!list.length) {
             box.textContent = newsItems.length ? 'В этой сфере пока пусто.' : 'Лента недоступна (нет сети?)';
             return;
