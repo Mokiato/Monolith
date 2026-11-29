@@ -633,6 +633,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function renderGraph() {
+        return; // MONOLITH 2.0: граф удалён
         if (!graphCanvas) return;
         buildGraph();
         const wrap = graphCanvas.parentElement;

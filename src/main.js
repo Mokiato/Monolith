@@ -1800,6 +1800,7 @@ function setupIPC() {
         return { users: store.users.map(u => ({ login: u.login, nick: u.nick, avatar: u.avatar || null, hasPin: !!u.pinHash })) };
     });
     ipcMain.handle('register-user', async (e, { login, nick, password }) => {
+        return { ok: false, error: 'removed' }; // MONOLITH 2.0: удалено
         const store = refreshUsersCache();
         if (!/^[a-z0-9_\-]{3,20}$/i.test(login)) return { ok: false, error: 'login' };
         if (store.users.some(u => u.login === login)) return { ok: false, error: 'exists' };
@@ -1809,6 +1810,7 @@ function setupIPC() {
         return doLogin(u);
     });
     ipcMain.handle('login-user', async (e, { login, secret }) => {
+        return { ok: false, error: 'removed' }; // MONOLITH 2.0: удалено
         const store = refreshUsersCache();
         const u = store.users.find(x => x.login === login);
         if (!u) return { ok: false, error: 'notfound' };
@@ -1841,6 +1843,7 @@ function setupIPC() {
         try { return { on: app.getLoginItemSettings({ name: 'Monolith' }).openAtLogin }; } catch (err) { return { on: false }; }
     });
         ipcMain.handle('redeem-promo', async (e, code) => {
+        return { ok: false, message: 'Промокоды отключены' }; // MONOLITH 2.0: удалено
         const raw = String(code || '').trim();
         const c = raw.toUpperCase();
         if (!c) return { ok: false, message: 'Введите промокод' };
@@ -2180,6 +2183,7 @@ throw err;
         return doLogin(u);
     });
     ipcMain.handle('get-profile', async () => {
+        return null; // MONOLITH 2.0: удалено
         if (!currentUser) return null;
         const levels = [];
         for (let l = 1; l <= 200; l++) levels.push({ level: l, xp: xpForLevel(l), rank: rankForLevel(l) });
@@ -2199,6 +2203,7 @@ throw err;
             levels
         };    });
     ipcMain.handle('change-password', async (e, { current, next }) => {
+        return { ok: false, error: 'removed' }; // MONOLITH 2.0: удалено
         if (!currentUser) return { ok: false };
         if (hashSecret(current, currentUser.salt) !== currentUser.passHash) return { ok: false, error: 'wrong' };
         currentUser.salt = crypto.randomBytes(16).toString('hex');
@@ -2207,6 +2212,7 @@ throw err;
         return { ok: true };
     });
     ipcMain.handle('set-pin', async (e, { pin }) => {
+        return { ok: false, error: 'removed' }; // MONOLITH 2.0: удалено
         if (!currentUser) return { ok: false };
         if (!pin) { currentUser.pinHash = null; currentUser.pinSalt = null; }
         else { currentUser.pinSalt = crypto.randomBytes(16).toString('hex'); currentUser.pinHash = hashSecret(pin, currentUser.pinSalt); }
@@ -2214,6 +2220,7 @@ throw err;
         return { ok: true };
     });
     ipcMain.handle('set-avatar', async () => {
+        return null; // MONOLITH 2.0: удалено
 if (!currentUser) return null;
 const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'], filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp'] }] });
 if (result.canceled || result.filePaths.length === 0) return null;
@@ -2237,6 +2244,7 @@ saveUserToStore(currentUser);
 return runCheck();
 });
     ipcMain.handle('track', async (e, event, payload) => {
+        return {}; // MONOLITH 2.0: удалено
         if (!currentUser) return null;
         await dbReady;
         const st = currentUser.stats || (currentUser.stats = {});
@@ -2288,6 +2296,7 @@ return runCheck();
     });
         // === ГОРОД ===
     ipcMain.handle('get-city', async () => {
+        return null; // MONOLITH 2.0: удалено
         if (!currentUser || !currentUser.city) return null;
         return {
             ...currentUser.city,
@@ -2297,6 +2306,7 @@ return runCheck();
     });
     
     ipcMain.handle('save-city', async (e, cityData) => {
+        return { ok: true }; // MONOLITH 2.0: удалено
         if (!currentUser) return { ok: false };
         currentUser.city = cityData;
         currentUser.cityExp = cityData.cityExp || 0;
@@ -2305,6 +2315,7 @@ return runCheck();
     });
     
     ipcMain.handle('start-city-timer', async (e, { minutes, districtId, focusTask }) => {
+        return { ok: false, error: 'removed' }; // MONOLITH 2.0: удалено
         if (!currentUser || !currentUser.city) return { ok: false };
         
         // Создаём точку восстановления перед началом стройки
@@ -2322,6 +2333,7 @@ return runCheck();
     });
     
     ipcMain.handle('cancel-city-timer', async () => {
+        return { ok: true }; // MONOLITH 2.0: удалено
         if (!currentUser || !currentUser.city) return { ok: false };
 
         const wasActive = !!currentUser.city.activeTimer;
@@ -2346,6 +2358,7 @@ return runCheck();
     });
     
     ipcMain.handle('complete-city-timer', async (e, { size }) => {
+        return { ok: false, error: 'removed' }; // MONOLITH 2.0: удалено
         if (!currentUser || !currentUser.city || !currentUser.city.activeTimer) return { ok: false };
 
         const timer = currentUser.city.activeTimer;
@@ -5118,6 +5131,7 @@ ipcMain.handle('read-image-base64', async (event, urlOrPath) => {
     version: 3,
     exportedAt: new Date().toISOString(),
     profile,
+    weather: (() => { try { return JSON.parse(fs.readFileSync(WEATHER_FILE, 'utf8')); } catch (e) { return null; } })(),
     categories: allRows('SELECT * FROM categories'),
     notes: allRows('SELECT * FROM notes'),
     tasks: allRows('SELECT * FROM tasks'),
