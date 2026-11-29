@@ -116,7 +116,8 @@
                     </div>
                     <section class="home-card home-news">
                         <h4 class="home-card-title">Новости</h4>
-                        <div id="homeNewsList" class="home-news-list">Лента подключается…</div>
+                        <div class="home-news-filters" id="homeNewsFilters"></div>
+                        <div id="homeNewsList" class="home-news-list">Загрузка ленты…</div>
                     </section>
                 </div>
                 <div id="work-notes" class="work-content hidden">
@@ -814,6 +815,11 @@
                     <option value="ru">Русский</option>
                     <option value="en">English</option>
                 </select>
+            </div>
+            <h4 style="margin:14px 0 6px;">Погода</h4>
+            <div class="settings-row">
+                <span>🌍 Город</span>
+                <input type="text" id="setWeatherCity" maxlength="60" placeholder="Самара" style="width:160px;padding:6px 8px;background:var(--bg-hover);border:1px solid var(--border-color);color:var(--text-main);">
             </div>
             <h4 style="margin:14px 0 6px;">Отчёты</h4>
             <div class="settings-row">

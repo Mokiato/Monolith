@@ -978,6 +978,133 @@ document.addEventListener('DOMContentLoaded', () => {
     const startReportDays = parseInt(localStorage.getItem('monolith_report_days') || '0', 10) || 0;
     if (startReportDays > 0 && window.electronAPI && window.electronAPI.cleanReports) window.electronAPI.cleanReports(startReportDays);
 
+    // --- MONOLITH 2.0: погода на Главной ---
+    const WMO_RU = {0:'Ясно',1:'Преимущественно ясно',2:'Переменная облачность',3:'Пасмурно',45:'Туман',48:'Изморозь',51:'Морось',53:'Морось',55:'Сильная морось',56:'Ледяная морось',57:'Ледяная морось',61:'Небольшой дождь',63:'Дождь',65:'Сильный дождь',66:'Ледяной дождь',67:'Ледяной дождь',71:'Небольшой снег',73:'Снег',75:'Сильный снег',77:'Снежные зёрна',80:'Ливень',81:'Ливень',82:'Сильный ливень',85:'Снегопад',86:'Снегопад',95:'Гроза',96:'Гроза с градом',97:'Гроза',99:'Гроза с градом'};
+    const WMO_ICO = {0:'☀️',1:'🌤',2:'⛅',3:'☁️',45:'🌫',48:'🌫',51:'🌦',53:'🌦',55:'🌦',56:'🌧',57:'🌧',61:'🌧',63:'🌧',65:'🌧',66:'🌧',67:'🌧',71:'🌨',73:'🌨',75:'❄️',77:'❄️',80:'🌦',81:'🌧',82:'⛈',85:'🌨',86:'❄️',95:'⛈',96:'⛈',97:'⛈',99:'⛈'};
+    function renderHomeWeather(res) {
+        const body = document.getElementById('homeWeatherBody');
+        const cityEl = document.getElementById('homeWeatherCity');
+        if (!body) return;
+        if (!res || !res.ok || !res.data) {
+            body.textContent = 'Погода недоступна (нет сети?)';
+            return;
+        }
+        const w = res.data;
+        if (cityEl) cityEl.textContent = w.city;
+        body.innerHTML = '';
+        const line = document.createElement('div');
+        line.className = 'hw-line';
+        const ico = document.createElement('span');
+        ico.className = 'hw-ico';
+        ico.textContent = WMO_ICO[w.code] || '🌡';
+        const temp = document.createElement('span');
+        temp.className = 'hw-temp';
+        temp.textContent = (w.now != null ? w.now + '°' : '');
+        const desc = document.createElement('span');
+        desc.textContent = WMO_RU[w.code] || '';
+        line.appendChild(ico); line.appendChild(temp); line.appendChild(desc);
+        const mm = document.createElement('div');
+        mm.className = 'hw-minmax';
+        mm.textContent = 'мин ' + w.tmin + '° · макс ' + w.tmax + '°' + (res.stale ? ' · кэш (офлайн)' : '');
+        body.appendChild(line); body.appendChild(mm);
+    }
+    function loadHomeWeather() {
+        if (isElectron && window.electronAPI && window.electronAPI.weatherGet) {
+            window.electronAPI.weatherGet().then(renderHomeWeather).catch(() => renderHomeWeather(null));
+        } else {
+            renderHomeWeather(null);
+        }
+    }
+    loadHomeWeather();
+    setInterval(loadHomeWeather, 30 * 60 * 1000);
+    const setWeatherCityInput = document.getElementById('setWeatherCity');
+    if (setWeatherCityInput) {
+        setWeatherCityInput.value = localStorage.getItem('monolith_weather_city') || 'Самара';
+        setWeatherCityInput.addEventListener('change', async () => {
+            const name = setWeatherCityInput.value.trim();
+            if (!name || !window.electronAPI || !window.electronAPI.weatherSetCity) return;
+            const res = await window.electronAPI.weatherSetCity(name);
+            if (res && res.ok) {
+                localStorage.setItem('monolith_weather_city', name);
+                renderHomeWeather(res);
+                showToast('Город погоды: ' + res.data.city + ' ✅');
+            } else {
+                showToast('Город не найден: ' + name, true);
+                setWeatherCityInput.value = localStorage.getItem('monolith_weather_city') || 'Самара';
+            }
+        });
+    }
+
+    // --- MONOLITH 2.0: новости на Главной ---
+    const NEWS_CATS = [
+        { id: 'all', label: 'Все' },
+        { id: 'business', label: 'Бизнес' },
+        { id: 'ai', label: 'ИИ' },
+        { id: 'games', label: 'Игры' },
+        { id: 'it', label: 'IT' }
+    ];
+    let newsItems = [];
+    let newsFilter = localStorage.getItem('monolith_news_filter') || 'all';
+    function renderNewsFilters() {
+        const box = document.getElementById('homeNewsFilters');
+        if (!box) return;
+        box.innerHTML = '';
+        NEWS_CATS.forEach(c => {
+            const b = document.createElement('button');
+            b.className = 'news-chip' + (newsFilter === c.id ? ' active' : '');
+            b.textContent = c.label;
+            b.addEventListener('click', () => {
+                newsFilter = c.id;
+                localStorage.setItem('monolith_news_filter', c.id);
+                renderNewsFilters();
+                renderNewsList();
+            });
+            box.appendChild(b);
+        });
+    }
+    function renderNewsList() {
+        const box = document.getElementById('homeNewsList');
+        if (!box) return;
+        box.innerHTML = '';
+        const list = newsItems.filter(x => newsFilter === 'all' || x.cat === newsFilter).slice(0, 15);
+        if (!list.length) {
+            box.textContent = newsItems.length ? 'В этой сфере пока пусто.' : 'Лента недоступна (нет сети?)';
+            return;
+        }
+        list.forEach(x => {
+            const row = document.createElement('div');
+            row.className = 'news-row';
+            const src = document.createElement('span');
+            src.className = 'news-src';
+            src.textContent = x.source;
+            const a = document.createElement('span');
+            a.className = 'news-title';
+            a.textContent = x.title;
+            a.title = 'Открыть в браузере';
+            a.addEventListener('click', () => {
+                if (window.electronAPI && window.electronAPI.openExternal) window.electronAPI.openExternal(x.link);
+            });
+            const time = document.createElement('span');
+            time.className = 'news-time';
+            time.textContent = x.ts ? new Date(x.ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+            row.appendChild(src); row.appendChild(a); row.appendChild(time);
+            box.appendChild(row);
+        });
+    }
+    function loadHomeNews() {
+        if (isElectron && window.electronAPI && window.electronAPI.newsGet) {
+            window.electronAPI.newsGet().then(res => {
+                newsItems = (res && res.ok && res.items) || [];
+                renderNewsList();
+            }).catch(() => { newsItems = []; renderNewsList(); });
+        } else { renderNewsList(); }
+    }
+    renderNewsFilters();
+    loadHomeNews();
+    setInterval(loadHomeNews, 15 * 60 * 1000);
+
+
+
         // --- БАГ-РЕПОРТ ---
     // --- ЗАМЕТКА-ТАБЛИЦА v2: независимая структура ---
     const NT_TYPES = {

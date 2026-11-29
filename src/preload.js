@@ -4,6 +4,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // auth
     getUsers: () => ipcRenderer.invoke('get-users'),
     autoLogin: () => ipcRenderer.invoke('auto-login'),
+    weatherGet: (city) => ipcRenderer.invoke('weather-get', city),
+    weatherSetCity: (city) => ipcRenderer.invoke('weather-set-city', city),
+    newsGet: () => ipcRenderer.invoke('news-get'),
     registerUser: (d) => ipcRenderer.invoke('register-user', d),
     loginUser: (d) => ipcRenderer.invoke('login-user', d),
     logout: () => ipcRenderer.invoke('logout'),

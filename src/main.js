@@ -5376,6 +5376,161 @@ function startReminderSystem() {
   }, 15000);
 }
 
+// === MONOLITH 2.0: ПОГОДА (Open-Meteo, без ключей) ===
+const WEATHER_FILE = path.join(DATA_DIR, 'weather.json');
+const WEATHER_TTL = 30 * 60 * 1000;
+let weatherCache = null; // { city, lat, lon, ts, data }
+
+function weatherLoadCfg() {
+    try { return JSON.parse(fs.readFileSync(WEATHER_FILE, 'utf-8')); } catch (e) {}
+    return { city: 'Самара' };
+}
+function weatherSaveCfg(cfg) {
+    try { fs.writeFileSync(WEATHER_FILE, JSON.stringify(cfg, null, 2), 'utf8'); } catch (e) { logCrash(e); }
+}
+function fetchJson(url) {
+    const https = require('https');
+    return new Promise((resolve, reject) => {
+        const req = https.get(url, { headers: { 'User-Agent': 'Monolith/2.0' } }, res => {
+            if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+            let buf = '';
+            res.setEncoding('utf8');
+            res.on('data', c => { buf += c; if (buf.length > 2000000) req.destroy(new Error('response too big')); });
+            res.on('end', () => { try { resolve(JSON.parse(buf)); } catch (e) { reject(e); } });
+        });
+        req.on('error', reject);
+        req.setTimeout(15000, () => req.destroy(new Error('timeout')));
+    });
+}
+async function weatherGeocode(city) {
+    const url = 'https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(city) + '&count=1&language=ru&format=json';
+    const j = await fetchJson(url);
+    const g = j && j.results && j.results[0];
+    if (!g) throw new Error('city_not_found');
+    return { name: g.name, lat: g.latitude, lon: g.longitude };
+}
+async function weatherFetch(city) {
+    const g = await weatherGeocode(city);
+    const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + g.lat + '&longitude=' + g.lon
+        + '&daily=weather_code,temperature_2m_max,temperature_2m_min&current=temperature_2m&timezone=auto&forecast_days=1';
+    const j = await fetchJson(url);
+    const d = j && j.daily;
+    if (!d || !d.time || !d.time.length) throw new Error('bad_response');
+    return {
+        city: g.name,
+        date: d.time[0],
+        tmin: Math.round(d.temperature_2m_min[0]),
+        tmax: Math.round(d.temperature_2m_max[0]),
+        code: d.weather_code[0],
+        now: j.current ? Math.round(j.current.temperature_2m) : null
+    };
+}
+ipcMain.handle('weather-get', async (event, forceCity) => {
+    const cfg = weatherLoadCfg();
+    const city = String(forceCity || cfg.city || 'Самара').trim().slice(0, 60) || 'Самара';
+    const fresh = weatherCache && weatherCache.city === city && (Date.now() - weatherCache.ts) < WEATHER_TTL;
+    if (fresh) return { ok: true, data: weatherCache.data, cached: true };
+    try {
+        const data = await weatherFetch(city);
+        weatherCache = { city, ts: Date.now(), data };
+        return { ok: true, data };
+    } catch (e) {
+        logCrash(e);
+        if (weatherCache && weatherCache.city === city) {
+            return { ok: true, data: weatherCache.data, cached: true, stale: true };
+        }
+        return { ok: false, error: String(e.message || e) };
+    }
+});
+ipcMain.handle('weather-set-city', async (event, city) => {
+    const name = String(city || '').trim().slice(0, 60);
+    if (!name) return { ok: false, error: 'empty' };
+    try {
+        const data = await weatherFetch(name); // проверяем, что город находится
+        weatherSaveCfg({ city: name });
+        weatherCache = { city: name, ts: Date.now(), data };
+        return { ok: true, data };
+    } catch (e) {
+        return { ok: false, error: String(e.message || e) };
+    }
+});
+
+// === MONOLITH 2.0: НОВОСТИ (RSS, без зависимостей) ===
+const NEWS_TTL = 15 * 60 * 1000;
+let newsCache = { ts: 0, items: [] };
+const NEWS_FEEDS = [
+    { url: 'https://rssexport.rbc.ru/rbcnews/news/30/full.rss', source: 'РБК', cat: 'business' },
+    { url: 'https://habr.com/ru/rss/articles/?fl=ru', source: 'Habr', cat: 'it' },
+    { url: 'https://habr.com/ru/rss/hubs/artificial_intelligence/articles/all/?fl=ru', source: 'Habr AI', cat: 'ai' },
+    { url: 'https://dtf.ru/rss', source: 'DTF', cat: 'games' },
+    { url: 'https://rss.stopgame.ru/rss_news.xml', source: 'StopGame', cat: 'games' }
+];
+function newsFetchText(url, redirectsLeft) {
+    const https = require('https');
+    if (redirectsLeft == null) redirectsLeft = 3;
+    return new Promise((resolve, reject) => {
+        const req = https.get(url, { headers: { 'User-Agent': 'Monolith/2.0' } }, res => {
+            if ([301, 302, 307, 308].includes(res.statusCode) && res.headers.location && redirectsLeft > 0) {
+                res.resume();
+                const next = new URL(res.headers.location, url).toString();
+                return resolve(newsFetchText(next, redirectsLeft - 1));
+            }
+            if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+            let buf = '';
+            res.setEncoding('utf8');
+            res.on('data', c => { buf += c; if (buf.length > 4000000) req.destroy(new Error('feed too big')); });
+            res.on('end', () => resolve(buf));
+        });
+        req.on('error', reject);
+        req.setTimeout(15000, () => req.destroy(new Error('timeout')));
+    });
+}
+function newsDecode(s) {
+    return String(s || '')
+        .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+        .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+        .replace(/&#0?39;/g, "'").replace(/&apos;/g, "'")
+        .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+        .trim();
+}
+function newsParse(xml, feed) {
+    const out = [];
+    const itemRe = /<item[\s>][\s\S]*?<\/item>/g;
+    let m;
+    while ((m = itemRe.exec(xml)) && out.length < 10) {
+        const block = m[0];
+        const pick = (name) => {
+            const t = block.match(new RegExp('<' + name + '[^>]*>([\\s\\S]*?)</' + name + '>'));
+            return t ? newsDecode(t[1]) : '';
+        };
+        const title = pick('title');
+        const link = pick('link');
+        if (!title || !/^https?:\/\//i.test(link)) continue;
+        const pub = pick('pubDate');
+        const ts = Date.parse(pub) || 0;
+        out.push({ title: title.slice(0, 200), link, ts, source: feed.source, cat: feed.cat });
+    }
+    return out;
+}
+ipcMain.handle('news-get', async () => {
+    if (newsCache.items.length && Date.now() - newsCache.ts < NEWS_TTL) {
+        return { ok: true, items: newsCache.items, cached: true };
+    }
+    const results = await Promise.allSettled(NEWS_FEEDS.map(async f => newsParse(await newsFetchText(f.url), f)));
+    let items = [];
+    results.forEach(r => { if (r.status === 'fulfilled') items = items.concat(r.value); });
+    const seen = new Set();
+    items = items.filter(x => { const k = x.link.split('?')[0]; if (seen.has(k)) return false; seen.add(k); return true; });
+    items.sort((a, b) => b.ts - a.ts);
+    items = items.slice(0, 40);
+    if (items.length) {
+        newsCache = { ts: Date.now(), items };
+        return { ok: true, items };
+    }
+    if (newsCache.items.length) return { ok: true, items: newsCache.items, cached: true, stale: true };
+    return { ok: false, error: 'all_feeds_failed' };
+});
+
 // === ЗАПУСК / START ===
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 app.on('second-instance', () => {
