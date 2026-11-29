@@ -68,7 +68,7 @@
                 <nav class="sidebar-nav">
                     <button class="nav-btn active" data-tab="notes"><span class="nav-ico">📝</span><span class="nav-lbl">Записки</span></button>
                     <button class="nav-btn" data-tab="calendar"><span class="nav-ico">📅</span><span class="nav-lbl">Календарь</span></button>
-                    <button class="nav-btn" data-tab="board"><span class="nav-ico">📋</span><span class="nav-lbl">Доска</span></button>
+                    <button class="nav-btn" data-tab="board"><span class="nav-ico">📋</span><span class="nav-lbl">Проекты</span></button>
                     <button class="nav-btn" data-tab="finance"><span class="nav-ico">💰</span><span class="nav-lbl">Финансы</span></button>
                 </nav>
                 <button id="collapsedSearchBtn" class="collapsed-search-btn" title="Поиск">🔍</button>
@@ -235,12 +235,12 @@
                         <div class="work-header">
                             <div class="work-title-group">
                                 <div>
-                                    <h2>Доски</h2>
-                                    <p class="subtitle">Бесконечные холсты для идей</p>
+                                    <h2>Проекты</h2>
+                                    <p class="subtitle">Канбан-доски проектов</p>
                                 </div>
                             </div>
                             <div class="work-header-controls">
-                                <button id="createBoardBtn" class="btn-primary">📋 Создать доску</button>
+                                <button id="createBoardBtn" class="btn-primary">📋 Создать проект</button>
                             </div>
                         </div>
                         <div id="boardsList" class="boards-list"></div>
@@ -405,16 +405,9 @@
     </div>
     <div id="boardModal" class="modal hidden">
         <div class="modal-content">
-            <h3>Создать новую доску</h3>
+            <h3>Создать проект</h3>
             <form id="boardForm">
-                <div class="form-group"><label>Название доски</label><input type="text" id="boardModalName" placeholder="Например: Проект X" required></div>
-                <div class="form-group">
-                    <label>Тип доски</label>
-                    <div class="report-type-row">
-                        <button type="button" id="boardKindCanvas" class="report-type-btn active">🎨 Холст</button>
-                        <button type="button" id="boardKindKanban" class="report-type-btn">📋 Канбан</button>
-                    </div>
-                </div>
+                <div class="form-group"><label>Название проекта</label><input type="text" id="boardModalName" placeholder="Например: Проект X" required></div>
                 <div class="form-group">
                     <label>Цвет</label>
                     <div class="color-picker" id="boardColorPicker">

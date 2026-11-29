@@ -30,7 +30,7 @@ export function initBoard(deps: BoardDeps): BoardApi {
 
     let boards: Board[] = [];
     let selectedIcon = '📋';
-    let selectedKind: 'canvas' | 'kanban' = 'canvas';
+    let selectedKind: 'canvas' | 'kanban' = 'kanban'; // MONOLITH 2.0: только канбан
     const kindCanvasBtn = document.getElementById('boardKindCanvas');
     const kindKanbanBtn = document.getElementById('boardKindKanban');
     function setKind(k: 'canvas' | 'kanban') {
@@ -59,11 +59,13 @@ export function initBoard(deps: BoardDeps): BoardApi {
 
     function renderBoardsList() {
         boardsList.innerHTML = '';
-        if (!boards.length) {
-            boardsList.innerHTML = '<p style="color:var(--text-muted); font-size:14px; margin-top:20px; grid-column:1/-1;">Пока нет ни одной доски. Создайте первую!</p>';
+        // MONOLITH 2.0: холсты скрыты (данные сохранены в БД), показываем только канбан-проекты
+        const visible = boards.filter(b => (b as any).kind === 'kanban');
+        if (!visible.length) {
+            boardsList.innerHTML = '<p style="color:var(--text-muted); font-size:14px; margin-top:20px; grid-column:1/-1;">Пока нет ни одного проекта. Создайте первый!</p>';
             return;
         }
-        boards.forEach(b => {
+        visible.forEach(b => {
             const el = document.createElement('div');
             el.className = 'board-card';
             el.style.borderLeftColor = b.color;
@@ -98,7 +100,7 @@ export function initBoard(deps: BoardDeps): BoardApi {
 
     createBoardBtn.onclick = () => {
         boardModalName.value = '';
-        setKind('canvas');
+        setKind('kanban');
         selectedIcon = '📋';
         buildIconPicker(boardIconPicker, '📋', (icon) => { selectedIcon = icon; });
         boardModal.classList.remove('hidden');
@@ -450,6 +452,7 @@ export function initBoard(deps: BoardDeps): BoardApi {
     async function openBoard(boardId: string) {
         const b = boards.find(x => x.id === boardId);
         if (!b) return;
+        if ((b as any).kind !== 'kanban') { showToast('Холсты отключены в Monolith 2.0', true); return; }
         currentBoard = b;
         const res = await window.electronAPI.getBoardItems(boardId);
         items = res.items || [];
