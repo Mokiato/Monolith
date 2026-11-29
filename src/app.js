@@ -160,25 +160,9 @@ document.addEventListener('DOMContentLoaded', () => {
         syncSidebarBtn();
         setTimeout(() => { const gs = document.getElementById('globalSearch'); if (gs) gs.focus(); }, 250);
     });
-    const themeToggle = document.getElementById('themeToggle');
-    const themeIcon = document.getElementById('themeIcon');
-    const themeText = document.getElementById('themeText');
-
+    // Инициализация темы (без кнопки в шапке)
     if (localStorage.getItem('monolithTheme') === 'dark') {
         document.body.classList.add('dark-theme');
-        updateThemeButton(true);
-    }
-
-    themeToggle.addEventListener('click', () => {
-        const isDark = document.body.classList.toggle('dark-theme');
-        localStorage.setItem('monolithTheme', isDark ? 'dark' : 'light');
-        updateThemeButton(isDark);
-        track('theme_switch', isDark);
-    });
-
-    function updateThemeButton(isDark) {
-        themeIcon.textContent = isDark ? '☀️' : '🌙';
-        themeText.textContent = isDark ? 'Светлая' : 'Тёмная';
     }
     // --- СЕЗОННЫЙ ЛОГОТИП (🎂 9 авг, 🎃 31 окт, 🎄 31 дек) ---
     function applySeasonalLogo() {
@@ -811,6 +795,22 @@ document.addEventListener('DOMContentLoaded', () => {
     const settingsModal = document.getElementById('settingsModal');
     document.getElementById('settingsBtn')?.addEventListener('click', () => settingsModal.classList.remove('hidden'));
     document.getElementById('settingsBtnTop')?.addEventListener('click', () => settingsModal.classList.remove('hidden'));
+    // MONOLITH 2.0: темы в настройках (Терракота / Dark), применение мгновенное
+    const themeRadios = document.querySelectorAll('input[name="setTheme"]');
+    function syncThemeRadios() {
+        const v = localStorage.getItem('monolithTheme') === 'dark' ? 'dark' : 'light';
+        themeRadios.forEach(r => { r.checked = (r.value === v); });
+    }
+    themeRadios.forEach(r => r.addEventListener('change', () => {
+        if (!r.checked) return;
+        const isDark = r.value === 'dark';
+        document.body.classList.toggle('dark-theme', isDark);
+        localStorage.setItem('monolithTheme', isDark ? 'dark' : 'light');
+    }));
+    ['settingsBtn', 'settingsBtnTop'].forEach(id => {
+        document.getElementById(id)?.addEventListener('click', syncThemeRadios);
+    });
+    syncThemeRadios();
     document.querySelector('.close-settings-modal').onclick = () => settingsModal.classList.add('hidden');
         // Всё в настройках применяется live (notify/accent/lang/report/autostart),
     // поэтому кнопка — подтверждение, а не отдельный коммит.

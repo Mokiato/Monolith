@@ -4403,3 +4403,6 @@ body.bare-page .sidebar { display: none !important; }
 .news-title { flex: 1; min-width: 0; cursor: pointer; color: var(--text-main); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .news-title:hover { color: var(--accent-color); }
 .news-time { flex-shrink: 0; color: var(--text-muted); font-size: 11px; }
+
+/* ===== MONOLITH 2.0 Dark theme font: Windows system ===== */
+body.dark-theme, body.dark-theme * { font-family: "Segoe UI", system-ui, sans-serif !important; }
