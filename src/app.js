@@ -124,6 +124,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('currentDate').textContent = now.toLocaleDateString('ru-RU');
     }
     updateClock();
+    syncPageChrome('home');
     setInterval(updateClock, 1000);
     // --- СКРЫТИЕ БОКОВОЙ ПАНЕЛИ ---
     const sidebar = document.querySelector('.sidebar');
@@ -193,6 +194,11 @@ document.addEventListener('DOMContentLoaded', () => {
         document.querySelectorAll('.app-logo-icon').forEach(el => el.textContent = icon);
     }
     applySeasonalLogo();
+    // MONOLITH 2.0: клик по логотипу — на Главный экран
+    document.querySelector('.top-bar-left h1')?.addEventListener('click', () => {
+        const btn = document.querySelector('.nav-btn[data-tab="home"]');
+        if (btn) btn.click();
+    });
     // --- ЭКСПОРТ / ИМПОРТ ДАННЫХ ---
     document.getElementById('exportDataBtn')?.addEventListener('click', async () => {
         const res = await api.exportData();
@@ -221,7 +227,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const workExtensions = document.getElementById('work-extensions');
     const workFinance = document.getElementById('work-finance');
 
+    // MONOLITH 2.0: на Главной/Задачах/Финансах нет сайдбара и кнопок экспорта/импорта
+    function syncPageChrome(tab) {
+        const isBare = tab === 'home' || tab === 'calendar' || tab === 'finance';
+        document.body.classList.toggle('bare-page', isBare);
+        document.body.classList.toggle('home-active', tab === 'home');
+        ['exportDataBtn', 'exportMdAllBtn', 'importDataBtn'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.classList.toggle('hidden', isBare);
+        });
+    }
     function showWorkView(tab) {
+        syncPageChrome(tab);
         if (workHome) workHome.classList.toggle('hidden', tab !== 'home');
         if (workNotes) workNotes.classList.toggle('hidden', tab !== 'notes');
         if (workCalendar) workCalendar.classList.toggle('hidden', tab !== 'calendar');
@@ -230,6 +247,16 @@ document.addEventListener('DOMContentLoaded', () => {
         if (workFinance) workFinance.classList.toggle('hidden', tab !== 'finance');
     }
 
+    // MONOLITH 2.0: PNG-иконки ярлыков (src/assets/home/*.png)
+    document.querySelectorAll('.home-shortcut').forEach(el => {
+        const ico = el.querySelector('.hs-ico');
+        if (!ico) return;
+        const img = new Image();
+        img.src = 'assets/home/' + el.dataset.goto + '.png';
+        img.alt = '';
+        img.className = 'hs-img';
+        img.onload = () => { ico.textContent = ''; ico.appendChild(img); };
+    });
     document.querySelectorAll('.home-shortcut').forEach(el => {
         el.addEventListener('click', () => {
             const btn = document.querySelector('.nav-btn[data-tab="' + el.dataset.goto + '"]');
@@ -398,6 +425,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const notesBtn = document.querySelector('.nav-btn[data-tab="notes"]');
             if (notesBtn) notesBtn.classList.add('active');
             if (workHome) workHome.classList.add('hidden');
+            syncPageChrome('notes');
             workNotes.classList.remove('hidden');
             workCalendar.classList.add('hidden');
             const workFinanceEl = document.getElementById('work-finance');

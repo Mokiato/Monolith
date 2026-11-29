@@ -4365,3 +4365,11 @@ h1, h2 { font-weight: 800; letter-spacing: -0.02em; }
     .home-grid { grid-template-columns: 1fr; }
     .home-shortcuts { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ===== MONOLITH 2.0 home chrome ===== */
+body.home-active .sidebar { display: none !important; }
+
+/* ===== MONOLITH 2.0 page chrome v2 ===== */
+body.bare-page .sidebar { display: none !important; }
+.top-bar-left h1 { cursor: pointer; }
+.hs-img { width: 32px; height: 32px; object-fit: contain; display: block; }
