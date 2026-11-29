@@ -3467,7 +3467,7 @@ const orderSql = sortBy === 'amount'
         const settings = finGetSettings();
         const map = finCurrencyMap();
         if (!map[currency]) return { ok: false, error: 'currency' };
-        if (currency !== settings.base_currency && (map[currency].rate_to_base == null || map[currency].rate_to_base <= 0)) {
+        if (currency !== settings.base_currency && (!map[currency] || map[currency].rate_to_base == null || map[currency].rate_to_base <= 0)) {
             return { ok: false, error: 'rate' };
         }
 
@@ -3515,7 +3515,7 @@ const orderSql = sortBy === 'amount'
             const settings = finGetSettings();
             const map = finCurrencyMap();
             if (!map[currency]) return { ok: false, error: 'currency' };
-            if (currency !== settings.base_currency && (map[currency].rate_to_base == null || map[currency].rate_to_base <= 0)) {
+            if (currency !== settings.base_currency && (!map[currency] || map[currency].rate_to_base == null || map[currency].rate_to_base <= 0)) {
                 return { ok: false, error: 'rate' };
             }
         }
@@ -4181,7 +4181,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
         const settings = finGetSettings();
         const map = finCurrencyMap();
         const currency = acc.currency;
-        if (currency !== settings.base_currency && (map[currency].rate_to_base == null || map[currency].rate_to_base <= 0)) {
+        if (currency !== settings.base_currency && (!map[currency] || map[currency].rate_to_base == null || map[currency].rate_to_base <= 0)) {
             return { ok: false, error: 'rate' };
         }
 
@@ -4238,7 +4238,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
         const settings = finGetSettings();
         const map = finCurrencyMap();
         const currency = acc.currency;
-        if (currency !== settings.base_currency && (map[currency].rate_to_base == null || map[currency].rate_to_base <= 0)) {
+        if (currency !== settings.base_currency && (!map[currency] || map[currency].rate_to_base == null || map[currency].rate_to_base <= 0)) {
             return { ok: false, error: 'rate' };
         }
 
@@ -4449,12 +4449,9 @@ return { ok: false, error: 'demo_fill' };
     ipcMain.handle('finance-demo-clear', async () => {
         if (!db || !currentUser) return { ok: false, error: 'no_db' };
         await dbReady;
-
-        db.run('DELETE FROM fin_transactions');
-        db.run('DELETE FROM fin_budgets');
-        db.run('DELETE FROM fin_goals');
-        db.run('DELETE FROM fin_debts');
-        db.run('DELETE FROM fin_recurring');
+        // MONOLITH 2.0 FIX: удаляем ТОЛЬКО демо-транзакции (маркер в комментарии).
+        // Раньше очищались все 5 таблиц целиком — реальные данные уничтожались.
+        db.run("DELETE FROM fin_transactions WHERE comment IN ('Демо доход','Демо трата')");
         persist();
         return { ok: true };
     });
