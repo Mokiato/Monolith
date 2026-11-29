@@ -66,7 +66,8 @@
             <aside class="sidebar">
                 <button id="toggleSidebarBtn" title="Скрыть боковую панель">◀</button>
                 <nav class="sidebar-nav">
-                    <button class="nav-btn active" data-tab="notes"><span class="nav-ico">📝</span><span class="nav-lbl">Записки</span></button>
+                    <button class="nav-btn active" data-tab="home"><span class="nav-ico">⌂</span><span class="nav-lbl">Главная</span></button>
+                    <button class="nav-btn" data-tab="notes"><span class="nav-ico">📝</span><span class="nav-lbl">Записки</span></button>
                     <button class="nav-btn" data-tab="calendar"><span class="nav-ico">📅</span><span class="nav-lbl">Календарь</span></button>
                     <button class="nav-btn" data-tab="board"><span class="nav-ico">📋</span><span class="nav-lbl">Проекты</span></button>
                     <button class="nav-btn" data-tab="finance"><span class="nav-ico">💰</span><span class="nav-lbl">Финансы</span></button>
@@ -95,7 +96,30 @@
                 </div>
             </aside>
             <main class="work-area">
-                <div id="work-notes" class="work-content active">
+                <!-- ГЛАВНЫЙ ЭКРАН / Home -->
+                <div id="work-home" class="work-content active">
+                    <div class="home-grid">
+                        <section class="home-card home-weather">
+                            <h4 class="home-card-title">Погода · <span id="homeWeatherCity">Самара</span></h4>
+                            <div id="homeWeatherBody" class="home-weather-body">Подключается…</div>
+                        </section>
+                        <section class="home-card home-tasks">
+                            <h4 class="home-card-title">Задачи на сегодня</h4>
+                            <div id="homeTasksList"></div>
+                        </section>
+                    </div>
+                    <div class="home-shortcuts">
+                        <button class="home-shortcut" data-goto="finance"><span class="hs-ico">💰</span><span class="hs-lbl">Финансы</span></button>
+                        <button class="home-shortcut" data-goto="notes"><span class="hs-ico">📝</span><span class="hs-lbl">Записи</span></button>
+                        <button class="home-shortcut" data-goto="calendar"><span class="hs-ico">📅</span><span class="hs-lbl">Задачи</span></button>
+                        <button class="home-shortcut" data-goto="board"><span class="hs-ico">📋</span><span class="hs-lbl">Проекты</span></button>
+                    </div>
+                    <section class="home-card home-news">
+                        <h4 class="home-card-title">Новости</h4>
+                        <div id="homeNewsList" class="home-news-list">Лента подключается…</div>
+                    </section>
+                </div>
+                <div id="work-notes" class="work-content hidden">
                     <div class="work-header">
                         <div class="work-title-group">
                             <button id="backBtn" class="btn-back" title="Назад">←</button>

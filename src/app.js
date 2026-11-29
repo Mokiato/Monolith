@@ -214,6 +214,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // 2. ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК
     // ==========================================
     const navBtns = document.querySelectorAll('.nav-btn');
+    const workHome = document.getElementById('work-home');
     const workNotes = document.getElementById('work-notes');
     const workCalendar = document.getElementById('work-calendar');
     const workBoard = document.getElementById('work-board');
@@ -221,12 +222,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const workFinance = document.getElementById('work-finance');
 
     function showWorkView(tab) {
+        if (workHome) workHome.classList.toggle('hidden', tab !== 'home');
         if (workNotes) workNotes.classList.toggle('hidden', tab !== 'notes');
         if (workCalendar) workCalendar.classList.toggle('hidden', tab !== 'calendar');
         if (workBoard) workBoard.classList.toggle('hidden', tab !== 'board');
         if (workExtensions) workExtensions.classList.toggle('hidden', tab !== 'extensions');
         if (workFinance) workFinance.classList.toggle('hidden', tab !== 'finance');
     }
+
+    document.querySelectorAll('.home-shortcut').forEach(el => {
+        el.addEventListener('click', () => {
+            const btn = document.querySelector('.nav-btn[data-tab="' + el.dataset.goto + '"]');
+            if (btn) btn.click();
+        });
+    });
 
     navBtns.forEach(btn => {
         btn.addEventListener('click', () => {
@@ -276,6 +285,44 @@ document.addEventListener('DOMContentLoaded', () => {
     renderCalendar = calBridge.renderCalendar;
     openTaskView = calBridge.openTaskView;
     openTaskCopyModal = calBridge.openTaskCopyModal;
+
+    // --- ГЛАВНЫЙ ЭКРАН: задачи на сегодня ---
+    function renderHomeTasks() {
+        const box = document.getElementById('homeTasksList');
+        if (!box) return;
+        const now = new Date();
+        const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+        const list = getTasks().filter(t => t.date === today)
+            .sort((a, b) => String(a.start || '').localeCompare(String(b.start || '')));
+        box.innerHTML = '';
+        if (!list.length) {
+            box.innerHTML = '<p class="home-empty">На сегодня задач нет.</p>';
+            return;
+        }
+        list.forEach(t => {
+            const row = document.createElement('div');
+            row.className = 'home-task-row' + (t.done ? ' done' : '');
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = !!t.done;
+            cb.addEventListener('change', async () => {
+                t.done = cb.checked;
+                await saveTasksToServer();
+                renderHomeTasks();
+                renderCalendar();
+            });
+            const time = document.createElement('span');
+            time.className = 'ht-time';
+            time.textContent = t.start || '—';
+            const title = document.createElement('span');
+            title.className = 'ht-title';
+            title.textContent = t.title;
+            title.addEventListener('click', () => openTaskView(t.id));
+            row.appendChild(cb); row.appendChild(time); row.appendChild(title);
+            box.appendChild(row);
+        });
+    }
+    store.subscribe(() => renderHomeTasks());
 
     // --- МОДУЛЬ РЕДАКТОРА (шаг A5) ---
     var editorBridge = window.__initEditor({
@@ -350,8 +397,11 @@ document.addEventListener('DOMContentLoaded', () => {
             navBtns.forEach(b => b.classList.remove('active'));
             const notesBtn = document.querySelector('.nav-btn[data-tab="notes"]');
             if (notesBtn) notesBtn.classList.add('active');
+            if (workHome) workHome.classList.add('hidden');
             workNotes.classList.remove('hidden');
             workCalendar.classList.add('hidden');
+            const workFinanceEl = document.getElementById('work-finance');
+            if (workFinanceEl) workFinanceEl.classList.add('hidden');
             const workBoardEl = document.getElementById('work-board');
             if (workBoardEl) workBoardEl.classList.add('hidden');
             if (notesBridge) notesBridge.onTabNotes();
@@ -400,6 +450,7 @@ document.addEventListener('DOMContentLoaded', () => {
             notesBridge.showInitialView();
             syncKanbanTasks();
             renderCalendar();
+            renderHomeTasks();
             if (workExtensions) workExtensions.classList.add('hidden');
         } catch (error) {
             console.error("Ошибка загрузки данных:", error);
