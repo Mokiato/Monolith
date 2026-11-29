@@ -1,3 +1,10 @@
+/* ===== MONOLITH 2.0 local fonts (SIL OFL, see assets/fonts/OFL-*.txt) ===== */
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/JetBrainsMono-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/JetBrainsMono-Italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/JetBrainsMono-BoldItalic.woff2") format("woff2"); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: InterVariable; src: url("assets/fonts/InterVariable.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: InterVariable; src: url("assets/fonts/InterVariable-Italic.woff2") format("woff2"); font-weight: 100 900; font-style: italic; font-display: swap; }
 :root {
     --bg-body: #f5f6f8; --bg-topbar: #ffffff; --bg-sidebar: #ffffff;
     --bg-work: #f5f6f8; --bg-card: #ffffff; --bg-hover: #eef0f2;
@@ -4312,7 +4319,7 @@ body:has(.nt-table-wrap) .block-toolbar.show {
 /* Типографика: моно — основной, гротеск — заголовки/кнопки */
 * { font-family: "JetBrains Mono", "IBM Plex Mono", "Courier New", monospace; }
 h1, h2, h3, .nav-btn, .btn-primary, .btn-secondary {
-    font-family: Inter, "Helvetica Neue", Arial, sans-serif;
+    font-family: InterVariable, Inter, "Helvetica Neue", Arial, sans-serif;
 }
 h1, h2 { font-weight: 800; letter-spacing: -0.02em; }
 .accent-serif { font-family: Georgia, "Times New Roman", serif; font-style: italic; font-weight: 400; }
@@ -4334,7 +4341,7 @@ h1, h2 { font-weight: 800; letter-spacing: -0.02em; }
 }
 * { font-family: "JetBrains Mono", "IBM Plex Mono", "Courier New", monospace; }
 h1, h2, h3, .nav-btn, .btn-primary, .btn-secondary {
-    font-family: Inter, "Helvetica Neue", Arial, sans-serif;
+    font-family: InterVariable, Inter, "Helvetica Neue", Arial, sans-serif;
 }
 h1, h2 { font-weight: 800; letter-spacing: -0.02em; }
 .categories-header span, .sidebar-section h4, .item-type-badge { letter-spacing: 0.12em; text-transform: uppercase; }
