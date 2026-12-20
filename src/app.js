@@ -1,3 +1,4 @@
+import { initFinanceDashboard } from './js/features/finance-dashboard';
 document.addEventListener('DOMContentLoaded', () => {
     // ==========================================
     // 0. ELECTRON DETECTION & API BRIDGE
@@ -160,9 +161,14 @@ document.addEventListener('DOMContentLoaded', () => {
         syncSidebarBtn();
         setTimeout(() => { const gs = document.getElementById('globalSearch'); if (gs) gs.focus(); }, 250);
     });
-    // Инициализация темы (без кнопки в шапке)
-    if (localStorage.getItem('monolithTheme') === 'dark') {
+    // Инициализация темы
+    const savedTheme = localStorage.getItem('monolithTheme') || 'terracotta';
+    document.documentElement.setAttribute('data-theme', savedTheme);
+    // Оставляем класс dark-theme для нативных элементов (скроллбары, color-scheme)
+    if (savedTheme === 'minimalistic-dark') {
         document.body.classList.add('dark-theme');
+    } else {
+        document.body.classList.remove('dark-theme');
     }
     // --- СЕЗОННЫЙ ЛОГОТИП (🎂 9 авг, 🎃 31 окт, 🎄 31 дек) ---
     function applySeasonalLogo() {
@@ -213,7 +219,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // MONOLITH 2.0: на Главной/Задачах/Финансах нет сайдбара и кнопок экспорта/импорта
     function syncPageChrome(tab) {
-        const isBare = tab === 'home' || tab === 'calendar' || tab === 'finance';
+        const isBare = tab === 'home' || tab === 'calendar' || tab === 'finance'|| tab === 'board';
         document.body.classList.toggle('bare-page', isBare);
         document.body.classList.toggle('home-active', tab === 'home');
         ['exportDataBtn', 'exportMdAllBtn', 'importDataBtn'].forEach(id => {
@@ -386,10 +392,11 @@ document.addEventListener('DOMContentLoaded', () => {
         editorBridge: editorBridge  // <--- ОБЯЗАТЕЛЬНО ДОБАВЬ ЭТУ СТРОКУ
     });
     // --- МОДУЛЬ ФИНАНСОВ ---
-    var financeBridge = window.__initFinance({
-        isElectron: isElectron,
-        track: track
-    });
+    try {
+        initFinanceDashboard();
+    } catch (e) {
+        console.error('Ошибка инициализации финансового дашборда:', e);
+    }
     window.financeBridge = financeBridge;
     window.__openNoteFromBoard = (id) => {
         const notesBtn = document.querySelector('.nav-btn[data-tab="notes"]');
@@ -572,12 +579,6 @@ document.addEventListener('DOMContentLoaded', () => {
     // ==========================================
     // 13. ЗАПУСК
     // ==========================================
-    if (isElectron && window.electronAPI && window.electronAPI.autoLogin) {
-        window.electronAPI.autoLogin().then(res => {
-            if (!res || !res.ok) { showToast('Не удалось открыть базу данных', true); return; }
-            loadData();
-        });
-    } else loadData();
         // --- ЭКСПОРТ ВСЕХ ЗАМЕТОК В MARKDOWN ---
     document.getElementById('exportMdAllBtn').onclick = async () => {
         const d = store.get().data;
@@ -798,14 +799,25 @@ document.addEventListener('DOMContentLoaded', () => {
     // MONOLITH 2.0: темы в настройках (Терракота / Dark), применение мгновенное
     const themeRadios = document.querySelectorAll('input[name="setTheme"]');
     function syncThemeRadios() {
-        const v = localStorage.getItem('monolithTheme') === 'dark' ? 'dark' : 'light';
+        // По умолчанию 'terracotta', если ничего не сохранено
+        const v = localStorage.getItem('monolithTheme') || 'terracotta';
         themeRadios.forEach(r => { r.checked = (r.value === v); });
     }
     themeRadios.forEach(r => r.addEventListener('change', () => {
         if (!r.checked) return;
-        const isDark = r.value === 'dark';
-        document.body.classList.toggle('dark-theme', isDark);
-        localStorage.setItem('monolithTheme', isDark ? 'dark' : 'light');
+        const newTheme = r.value;
+        
+        // Применяем атрибут к <html> (так написано в CSS)
+        document.documentElement.setAttribute('data-theme', newTheme);
+        
+        // Управляем классом для нативных элементов
+        if (newTheme === 'minimalistic-dark') {
+            document.body.classList.add('dark-theme');
+        } else {
+            document.body.classList.remove('dark-theme');
+        }
+        
+        localStorage.setItem('monolithTheme', newTheme);
     }));
     ['settingsBtn', 'settingsBtnTop'].forEach(id => {
         document.getElementById(id)?.addEventListener('click', syncThemeRadios);
@@ -1754,5 +1766,19 @@ document.addEventListener('DOMContentLoaded', () => {
             t.classList.add('hidden');
         }
     });
-
 });
+    // Навигация из верхней панели
+    document.querySelectorAll('.nav-pill').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const target = e.currentTarget;
+            const navId = target.getAttribute('data-nav');
+            
+            // Подсветка
+            document.querySelectorAll('.nav-pill').forEach(b => b.classList.remove('active'));
+            target.classList.add('active');
+            
+            // Клик по скрытой кнопке в сайдбаре для запуска штатной навигации
+            const sidebarBtn = document.querySelector(`.nav-btn[data-tab="${navId}"]`);
+            if (sidebarBtn) sidebarBtn.click();
+        });
+    });

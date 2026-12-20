@@ -8,47 +8,23 @@
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-        <!-- ЭКРАН ВХОДА / РЕГИСТРАЦИИ -->
-    <div id="authScreen" class="auth-screen hidden">
-        <div class="auth-card">
-            <h1><span class="app-logo-icon">⬛</span> MONOLITH</h1>
-            <div id="authUsersList" class="auth-users"></div>
-            <form id="loginForm" class="hidden">
-                <h3 id="loginNick" style="margin-bottom:15px;"></h3>
-                <div class="form-group"><label>Пароль или PIN</label><input type="password" id="loginPassword" placeholder="Введите пароль или PIN"></div>
-                <div id="loginError" class="auth-error"></div>
-                <button type="submit" class="btn-primary modal-submit">Войти</button>
-                <button type="button" id="backToUsersBtn" class="btn-secondary modal-submit">← Другой пользователь</button>
-            </form>
-            <form id="registerForm" class="hidden">
-                <div class="form-group"><label>Логин</label><input type="text" id="regLogin" placeholder="3-20 символов: a-z, 0-9, _"></div>
-                <div class="form-group"><label>Никнейм</label><input type="text" id="regNick" placeholder="Как вас называть?"></div>
-                <div class="form-group"><label>Пароль</label><input type="password" id="regPassword" placeholder="Минимум 4 символа"></div>
-                <div class="form-group"><label>Подтверждение пароля</label><input type="password" id="regPassword2"></div>
-                <div id="regError" class="auth-error"></div>
-                <button type="submit" class="btn-primary modal-submit">Создать аккаунт</button>
-            </form>
-            <div class="auth-links">
-                <button id="showRegisterBtn" class="link-btn">Регистрация</button>
-                <button id="showUsersBtn" class="link-btn hidden">← К списку пользователей</button>
-            </div>
-        </div>
-    </div>
-
     <div class="app-container">
-        <header class="top-bar">
-            <div class="top-bar-left">
-                <h1><span class="app-logo-icon">⬛</span> MONOLITH</h1>
+<header class="top-bar">
+            <!-- Пустой левый блок для баланса flexbox -->
+            <div class="top-bar-left"></div>
+            
+            <!-- Центральное меню (iOS Pills) -->
+            <div class="top-nav-center">
+                <button class="nav-pill active" data-nav="home">Домой</button>
+                <button class="nav-pill" data-nav="finance">Финансы</button>
+                <button class="nav-pill" data-nav="calendar">Задачи</button>
+                <button class="nav-pill" data-nav="board">Проекты</button>
+                <button class="nav-pill" data-nav="notes">Заметки</button>
             </div>
+
             <div class="top-bar-right">
-                <button id="cityBtn" class="btn-icon-top hidden" title="Фокусировка">🎯</button>
-                <button id="userPlate" class="user-plate hidden" title="Профиль">
-                    <img id="plateAvatar" class="plate-avatar" alt="">
-                    <span id="plateNick" class="plate-nick"></span>
-                    <span id="plateLevel" class="plate-level">1</span>
-                    <span class="plate-bar"><span id="plateBarFill" class="plate-bar-fill"></span></span>
-                </button>
-                <button id="settingsBtnTop" class="btn-icon-top" title="Настройки">⚙</button>
+                <button id="settingsBtnTop" class="btn-icon-top round-btn" title="Настройки">⚙</button>
+            <div class="top-bar-right">
                 <button id="exportDataBtn" class="btn-icon-top" title="Экспорт всех данных в файл">⬇</button>
                 <button id="exportMdAllBtn" class="btn-icon-top" title="Экспорт всех заметок в Markdown">📝</button>
                 <button id="importDataBtn" class="btn-icon-top" title="Импорт данных из файла">⬆</button>
@@ -62,13 +38,6 @@
         <div class="main-layout">
             <aside class="sidebar">
                 <button id="toggleSidebarBtn" title="Скрыть боковую панель">◀</button>
-                <nav class="sidebar-nav">
-                    <button class="nav-btn active" data-tab="home"><span class="nav-ico">⌂</span><span class="nav-lbl">Главная</span></button>
-                    <button class="nav-btn" data-tab="notes"><span class="nav-ico">📝</span><span class="nav-lbl">Записки</span></button>
-                    <button class="nav-btn" data-tab="calendar"><span class="nav-ico">📅</span><span class="nav-lbl">Календарь</span></button>
-                    <button class="nav-btn" data-tab="board"><span class="nav-ico">📋</span><span class="nav-lbl">Проекты</span></button>
-                    <button class="nav-btn" data-tab="finance"><span class="nav-ico">💰</span><span class="nav-lbl">Финансы</span></button>
-                </nav>
                 <button id="collapsedSearchBtn" class="collapsed-search-btn" title="Поиск">🔍</button>
                 <div class="sidebar-content" id="notes-sidebar">
                     <div class="categories-header">
@@ -104,12 +73,6 @@
                             <h4 class="home-card-title">Задачи на сегодня</h4>
                             <div id="homeTasksList"></div>
                         </section>
-                    </div>
-                    <div class="home-shortcuts">
-                        <button class="home-shortcut" data-goto="finance"><span class="hs-ico">💰</span><span class="hs-lbl">Финансы</span></button>
-                        <button class="home-shortcut" data-goto="notes"><span class="hs-ico">📝</span><span class="hs-lbl">Записи</span></button>
-                        <button class="home-shortcut" data-goto="calendar"><span class="hs-ico">📅</span><span class="hs-lbl">Задачи</span></button>
-                        <button class="home-shortcut" data-goto="board"><span class="hs-ico">📋</span><span class="hs-lbl">Проекты</span></button>
                     </div>
                     <section class="home-card home-news">
                         <h4 class="home-card-title">Новости</h4>
@@ -222,34 +185,50 @@
                 </div>
 
                 <!-- Календарь / Calendar -->
-                <div id="work-calendar" class="work-content hidden">
-                    <div class="calendar-header-nav">
-                        <div>
-                            <h2 id="calendarMonthTitle">Август 2026</h2>
-                            <p class="subtitle">Планирование по дням</p>
-                        </div>
-                        <div class="calendar-controls">
-                            <button id="prevMonthBtn" class="btn-nav">◀</button>
-                            <button id="nextMonthBtn" class="btn-nav">▶</button>
-                            <button id="addTaskBtn" class="btn-primary">+ Добавить задачу</button>
-                        </div>
-                    </div>
-                                        <!-- Панель задач без даты (бэклог) -->
-                    <div id="undatedTasksPanel" class="undated-tasks-panel" style="display: none;">
-                        <h4 style="margin: 0 0 12px 0; color: var(--text-muted); font-size: 14px;">📌 Задачи без даты (бэклог)</h4>
-                        <div id="undatedTasksList" class="folder-notes-list view-list"></div>
-                    </div>
-                    <div class="calendar-wrapper">
-                        <div class="calendar-grid-large" id="mainCalendarGrid"></div>
-                        <div class="timeline-container" id="timelineContainer">
-                            <div class="timeline-tasks" id="timelineTasks"></div>
-                        </div>
-                        <div class="tasks-list-container" id="selectedDayTasks">
-                            <h4>Запланированные задачи</h4>
-                            <div id="tasksList"><p class="empty-state">На этот день пока ничего не запланировано.</p></div>
-                        </div>
-                    </div>
-                </div>
+<div id="work-calendar" class="work-content hidden ios-layout">
+    <div class="calendar-header-nav ios-header">
+        <div class="ios-title-group">
+            <h2 id="calendarMonthTitle">Август 2026</h2>
+            <p class="subtitle">Планирование по дням</p>
+        </div>
+        <div class="calendar-controls ios-controls">
+            <button id="prevMonthBtn" class="btn-pill">◀</button>
+            <button id="nextMonthBtn" class="btn-pill">▶</button>
+            <button id="addTaskBtn" class="btn-primary btn-pill">+ Добавить</button>
+        </div>
+    </div>
+
+    <!-- Большая карточка прогресса -->
+    <div class="ios-hero-card">
+        <div class="ios-hero-left">
+            <h1 id="heroDayName">Понедельник</h1>
+            <p class="ios-muted" id="heroDateText">30 Ноября · Рабочий день</p>
+        </div>
+        <div class="ios-hero-right">
+            <h1 class="ios-progress-text">78%</h1>
+            <p class="ios-muted">Выполнено</p>
+        </div>
+    </div>
+
+    <!-- Панель задач без даты -->
+    <div id="undatedTasksPanel" class="undated-tasks-panel" style="display: none; margin-bottom: 20px;">...</div>
+
+    <div class="calendar-wrapper ios-calendar-wrapper">
+        <!-- Сетка дней (сделаем её горизонтальной, как полосу дней) -->
+        <div class="calendar-grid-large ios-week-strip" id="mainCalendarGrid"></div>
+        
+        <!-- Скрываем таймлайн, если он не нужен, или оставляем внизу -->
+        <div class="timeline-container" id="timelineContainer" style="display:none;">...</div>
+
+        <!-- Список задач -->
+        <div class="tasks-list-container ios-tasks-container" id="selectedDayTasks">
+            <h4 class="ios-section-title">Расписание на день</h4>
+            <div id="tasksList" class="ios-task-list">
+                <!-- Сюда TS-код будет рендерить задачи -->
+            </div>
+        </div>
+    </div>
+</div>
 
                 <!-- Доска / Miro board -->
                 <div id="work-board" class="work-content hidden">
@@ -307,91 +286,129 @@
                         <div id="kanbanContent" class="kanban-wrap"></div>
                     </div>
                 </div>
+                <!-- Финансы -->
+                <div id="work-finance" class="work-content hidden ios-layout">
+                    <div id="financeDashboard" class="finance-pane">
+                        
+                        <!-- Верхняя панель управления -->
+                        <div class="finance-toolbar ios-toolbar">
+                            <div class="period-toggle">
+                                <button class="period-btn active" data-period="month">Месяц</button>
+                                <button class="period-btn" data-period="year">Год</button>
+                            </div>
+                            
+                            <div class="finance-date-nav">
+                                <button id="finPrevPeriodBtn" class="btn-icon-top">◀</button>
+                                <h2 id="finPeriodTitle" style="font-size: 20px; margin: 0 16px; font-weight: 700;">Декабрь 2026</h2>
+                                <button id="finNextPeriodBtn" class="btn-icon-top">▶</button>
+                            </div>
 
-                <!-- Дополнения (расширения) -->
-                <div id="work-extensions" class="work-content hidden">
-                    <div id="extensionsListView">
-                        <div class="work-header">
-                            <div class="work-title-group">
-                                <div>
-                                    <h2>Дополнения</h2>
-                                    <p class="subtitle">Дополнительные инструменты и функции</p>
+                            <div style="flex-grow: 1;"></div>
+                            
+                            <!-- Вкладки -->
+                            <div class="fin-top-tabs">
+                                <button class="fin-top-tab active" data-ftab="dashboard">Главная</button>
+                                <button class="fin-top-tab" data-ftab="operations">Операции</button>
+                                <button class="fin-top-tab" data-ftab="settings">Настройки</button>
+                            </div>
+                        </div>
+
+                        <!-- Вкладка 1: Главная -->
+                        <div id="finTabDashboard" class="fin-tab-content">
+                            <div class="finance-hero-card" id="financeHeroCard"></div>
+                            
+                            <div class="finance-grid-3">
+                                <!-- Колонка 1: Операции -->
+                                <div class="finance-col-card" id="finColOperations">
+                                    <h3 class="fin-col-title">Операции</h3>
+                                    <div class="fin-op-toggle">
+                                        <button class="fin-op-btn active" data-type="expense">Трата</button>
+                                        <button class="fin-op-btn" data-type="income">Доход</button>
+                                    </div>
+                                    <form id="quickOpForm" class="fin-op-form">
+                                        <div class="fin-row">
+                                            <input type="number" id="opAmount" placeholder="0" required class="fin-input-amount">
+                                            <input type="text" id="opDesc" placeholder="Описание (необязательно)" class="fin-input-desc">
+                                        </div>
+                                        <input type="date" id="opDate" class="fin-input-date" required>
+                                        <div class="fin-categories-container" id="opCategoriesContainer"></div>
+                                        <button type="submit" class="btn-primary btn-pill" style="width: 100%; margin-top: 15px;">Добавить</button>
+                                    </form>
+                                </div>
+
+                                <!-- Колонка 2: Обязательные платежи -->
+                                <div class="finance-col-card" id="finColRecurring">
+                                    <h3 class="fin-col-title" style="display: flex; justify-content: space-between; align-items: center;">
+                                        Обязательные платежи
+                                        <button class="fin-header-add-btn" id="addRecurringBtn" title="Добавить">+</button>
+                                    </h3>
+                                    <div id="recurringList" class="fin-recurring-list"></div>
+                                </div>
+
+                                <!-- Колонка 3: Бюджет, Долги, Накопления -->
+                                <div class="finance-col-stack">
+                                    <div class="finance-col-card fin-mini-card">
+                                        <h3 class="fin-col-title" style="display: flex; justify-content: space-between; align-items: center;">
+                                            Бюджет
+                                            <button class="fin-header-add-btn" id="addBudgetBtn" title="Добавить">+</button>
+                                        </h3>
+                                        <div id="budgetList" class="fin-progress-list"></div>
+                                    </div>
+                                    
+                                    <div class="finance-col-card fin-mini-card">
+                                        <h3 class="fin-col-title" style="display: flex; justify-content: space-between; align-items: center;">
+                                            Долги
+                                            <button class="fin-header-add-btn" id="addDebtBtn" title="Добавить">+</button>
+                                        </h3>
+                                        <div id="debtsList" class="fin-progress-list"></div>
+                                    </div>
+                                    
+                                    <div class="finance-col-card fin-mini-card">
+                                        <h3 class="fin-col-title" style="display: flex; justify-content: space-between; align-items: center;">
+                                            Накопления
+                                            <button class="fin-header-add-btn" id="addGoalBtn" title="Добавить">+</button>
+                                        </h3>
+                                        <div id="savingsList" class="fin-progress-list"></div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
-                        <div id="extensionsList" class="extensions-list">
-                            <div class="extension-item" data-extension="graph">
-                                <span class="extension-icon">🕸</span>
-                                <div class="extension-info">
-                                    <div class="extension-title">Граф</div>
-                                    <div class="extension-desc">Визуализация связей между заметками (wiki-ссылки)</div>
-                                </div>
-                                <span class="extension-arrow">→</span>
+
+                        <!-- Вкладка 2: Операции -->
+                        <div id="finTabOperations" class="fin-tab-content hidden">
+                            <div class="finance-col-card" style="width: 100%;">
+                                <h3 class="fin-col-title">История операций</h3>
+                                <div id="finOperationsList" class="fin-ops-list"></div>
                             </div>
                         </div>
-                    </div>
-                    <div id="extensionsGraphView" class="hidden">
-                        <div class="work-header">
-                            <div class="work-title-group">
-                                <button id="graphBackBtn" class="btn-back">←</button>
-                                <div>
-                                    <h2>Граф</h2>
-                                    <p class="subtitle">Связи между заметками</p>
-                                </div>
+
+                        <!-- Вкладка 3: Настройки -->
+                        <div id="finTabSettings" class="fin-tab-content hidden">
+                            <div class="finance-col-card" style="width: 100%;">
+                                <h3 class="fin-col-title">Настройка категорий</h3>
+                                <form id="finAddCategoryForm" style="display: flex; gap: 10px; margin-bottom: 20px;">
+                                    <input type="text" id="finCatName" placeholder="Название" required class="fin-input-desc">
+                                    <select id="finCatType" class="fin-input-date" style="width: auto;">
+                                        <option value="expense">Расход</option>
+                                        <option value="income">Доход</option>
+                                    </select>
+                                    <input type="color" id="finCatColor" value="#3b82f6" style="width: 40px; height: 44px; border-radius: 8px; cursor: pointer;">
+                                    <button type="submit" class="btn-primary btn-pill">Добавить</button>
+                                </form>
+                                <div id="finSettingsList" class="fin-cat-settings-list"></div>
                             </div>
                         </div>
-                        <div class="graph-canvas-wrap">
-                            <canvas id="graphCanvas" style="width:100%;height:100%;display:block;cursor:grab;"></canvas>
+
+                        <!-- Вкладка 4: Бюджет -->
+                        <div id="finTabBudget" class="fin-tab-content hidden">
+                            <div class="finance-col-card" style="width: 100%;">
+                                <h3 class="fin-col-title">Бюджеты по категориям</h3>
+                                <div id="finBudgetSettingsList" class="fin-progress-list"></div>
+                            </div>
                         </div>
+                        
                     </div>
                 </div>
-                <!-- Финансы -->
-<div id="work-finance" class="work-content hidden">
-    <div class="finance-subtabs">
-        <button class="finance-subtab active" data-ftab="dashboard">Главная</button>
-        <button class="finance-subtab" data-ftab="income">Пополнения</button>
-        <button class="finance-subtab" data-ftab="expenses">Траты</button>
-        <button class="finance-subtab" data-ftab="budget">Бюджет</button>
-        <button class="finance-subtab" data-ftab="settings">Настройки</button>
-    </div>
-
-    <div id="financeDashboard" class="finance-pane">
-        <div class="finance-toolbar">
-            <button id="addFinanceWidgetBtn" class="btn-secondary">+ Добавить виджет</button>
-            <button id="addFinanceTxBtn" class="btn-primary">+ Добавить операцию</button>
-            <button id="finReportBtn" class="btn-secondary">📄 Отчёт</button>
-            <button id="finExportCsvBtn" class="btn-secondary">⬇ CSV</button>
-        </div>
-
-        <div class="fin-quick-add hidden" id="finQuickAdd">
-            <span class="fin-quick-label">⚡ Быстрая трата</span>
-            <input type="date" id="finQuickDate" title="Дата траты">
-            <input type="text" id="finQuickAmount" placeholder="Сумма">
-            <select id="finQuickAccount"></select>
-            <select id="finQuickParentCategory" title="Группа"></select>
-            <select id="finQuickCategory" title="Подкатегория"></select>
-            <select id="finQuickSubCategory" title="Подподкатегория" style="display:none;"></select>
-            <button type="button" id="finQuickExpenseBtn" class="btn-primary">Списать</button>
-        </div>
-
-        <div id="financeWidgetsGrid" class="finance-widgets-grid"></div>
-    </div>
-
-    <div id="financeIncome" class="finance-pane hidden">
-        <div id="financeIncomeBody"></div>
-    </div>
-
-    <div id="financeExpenses" class="finance-pane hidden">
-        <div id="financeExpensesBody"></div>
-    </div>
-
-    <div id="financeBudget" class="finance-pane hidden">
-        <div id="financeBudgetBody"></div>
-    </div>
-        <div id="financeSettings" class="finance-pane hidden">
-        <div id="financeSettingsBody"></div>
-    </div>
-</div>
             </main>
         </div>
     </div>
@@ -565,84 +582,6 @@
         </div>
     </div>
     <button id="zenExitBtn">✕ Выйти из дзен-режима (Esc)</button>
-    <!-- ПРОФИЛЬ -->
-    <div id="profileModal" class="modal hidden">
-        <div class="modal-content" style="max-width:640px;">
-            <h3>Профиль</h3>
-            <div class="profile-top">
-                <div class="profile-avatar-wrap">
-                    <img id="profileAvatar" class="profile-avatar" alt="">
-                    <button id="changeAvatarBtn" class="btn-secondary">Сменить аватар</button>
-                </div>
-                <div class="profile-info">
-                    <div id="profileNick" class="profile-nick"></div>
-                    <div id="profileLogin" class="profile-login"></div>
-                    <div id="profileRank" class="profile-rank"></div>
-                    <div class="plate-bar big"><span id="profileBarFill" class="plate-bar-fill"></span></div>
-                    <div id="profileXp" class="profile-xp"></div>
-                    <div id="profileStreak" class="profile-xp"></div>
-                </div>
-            </div>
-            <h4 style="margin:15px 0 10px;">Достижения <span id="achCounter" style="color:var(--text-muted); font-size:13px; font-weight:400;"></span></h4>
-            <div id="achievementsGrid" class="achievements-grid"></div>
-            <div style="margin:15px 0 10px;">
-                <button id="openCityBtn" class="btn-primary hidden" style="width:100%; padding:12px; font-size:16px;">🏙 Мой город</button>
-            </div>
-            <div style="margin:15px 0 10px;">
-                <button id="settingsBtn" class="btn-secondary" style="width:100%; padding:12px; font-size:15px;">⚙ Настройки</button>
-            </div>
-            <h4 style="margin:15px 0 10px;">Безопасность</h4>
-            <div class="form-group"><label>Текущий пароль</label><input type="password" id="curPassword"></div>
-            <div class="modal-row">
-                <div class="form-group"><label>Новый пароль</label><input type="password" id="newPassword"></div>
-                <div class="form-group"><label>PIN (4-6 цифр, пусто — выкл)</label><input type="password" id="newPin" maxlength="6"></div>
-            </div>
-            <button id="saveSecurityBtn" class="btn-secondary">Сохранить безопасность</button>
-            <!-- Блок цвета титула (скрыт до 150 уровня, будет включён в auth.ts) -->
-            <div id="titleColorBlock" class="hidden" style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border-color);">
-                <h4 style="margin:0 0 6px;">🎨 Цвет титула и уровня (VIP, 150+)</h4>
-                <p style="color:var(--text-muted); font-size:13px; margin:0 0 8px;">Доступно с 150 уровня. Цвет сохраняется для вашего аккаунта.</p>
-                <div class="title-color-row">
-                    <input type="color" id="titleColorPicker" value="#3b82f6">
-                    <span id="titleColorPreview" style="font-size:15px; font-weight:600;">Абсолютная легенда</span>
-                    <button id="saveTitleColorBtn" class="btn-secondary">Сохранить цвет</button>
-                </div>
-            </div>
-            <div style="display:flex; gap:10px; justify-content:center; align-items:center; margin-top:14px;">
-                <input type="text" id="promoInput" placeholder="Введите промокод" style="width:220px; padding:8px 10px; background:var(--bg-hover); border:1px solid var(--border-color); border-radius:6px; color:var(--text-main);">
-                <button id="promoApplyBtn" class="btn-secondary">🎁 Активировать</button>
-            </div>
-            <div style="display:flex; justify-content:flex-end; margin-top:20px;">
-                <button id="logoutBtn" class="btn-secondary">🚪 Выйти из аккаунта</button>
-            </div>
-            <div style="display:flex; justify-content:center; margin-top:14px;">
-                <button id="wipeAllBtnSettings" class="wipe-btn">☠ Удалить все данные</button>
-            </div>
-            <span class="close-modal close-profile-modal">&times;</span>
-        </div>
-    </div>
-    <!-- ИНФО О ДОСТИЖЕНИИ -->
-    <div id="achInfoModal" class="modal hidden">
-        <div class="modal-content" style="max-width:380px; text-align:center;">
-            <div id="achInfoIcon" style="font-size:40px;">🏆</div>
-            <h3 id="achInfoName" style="margin:10px 0 5px;"></h3>
-            <p id="achInfoDesc" style="color:var(--text-muted); font-size:14px; margin-bottom:12px;"></p>
-            <div style="display:flex; justify-content:center; gap:14px; font-size:13px;">
-                <span id="achInfoExp" style="color:var(--accent-color); font-weight:700;"></span>
-                <span id="achInfoStatus" style="color:var(--text-muted);"></span>
-            </div>
-            <span class="close-modal close-ach-modal">&times;</span>
-        </div>
-    </div>
-
-    <!-- СПРАВОЧНИК УРОВНЕЙ -->
-    <div id="levelsModal" class="modal hidden">
-        <div class="modal-content" style="max-width:520px;">
-            <h3>Все уровни и титулы</h3>
-            <div id="levelsList" class="levels-list"></div>
-            <span class="close-modal close-levels-modal">&times;</span>
-        </div>
-    </div>
         <!-- О ПРОГРАММЕ -->
     <div id="aboutModal" class="modal hidden">
         <div class="modal-content about-content" style="max-width:480px;">
@@ -750,62 +689,17 @@
             <span class="close-modal close-hotkeys-modal">&times;</span>
         </div>
     </div>
-        <!-- ГОРОД: выбор времени стройки -->
-    <div id="cityBuildModal" class="modal hidden">
-        <div class="modal-content" style="max-width:420px;">
-            <h3>🎯 Фокусировка</h3>
-            <div class="form-group">
-                <label>Над чем работаете?</label>
-                <input type="text" id="cityFocusTaskInput" placeholder="Например: Расписание на завтра" maxlength="100" style="width:100%; padding:8px 10px; background:var(--bg-hover); border:1px solid var(--border-color); border-radius:6px; color:var(--text-main);">
-            </div>
-            <div class="form-group">
-                <label>Таймер (от 10 минут до 12 часов)</label>
-                <div class="city-time-row">
-                    <div class="city-time-col">
-                        <select id="cityHoursSelect" class="sort-select"></select>
-                        <span class="city-time-lbl">часов</span>
-                    </div>
-                    <div class="city-time-sep">:</div>
-                    <div class="city-time-col">
-                        <select id="cityMinutesSelect" class="sort-select"></select>
-                        <span class="city-time-lbl">минут</span>
-                    </div>
-                </div>
-            </div>
-            <div id="citySizeLabel" style="color:var(--text-muted); font-size:13px; margin-bottom:6px;"></div>
-            <div id="cityBonusLabel" class="city-bonus-label"></div>
-            <div style="display:flex; gap:10px; justify-content:flex-end;">
-                <button id="cityCancelBtn" class="btn-secondary">Отмена</button>
-                <button id="cityStartBtn" class="btn-primary">🎯 Начать фокусировку</button>
-            </div>
-            <span class="close-modal close-city-modal">&times;</span>
-        </div>
-    </div>
-        <!-- ГОРОД: карта -->
-    <div id="cityModal" class="modal hidden">
-        <div class="modal-content" style="max-width:760px;">
-            <h3 id="cityModalTitle">🏙 Мой город</h3>
-            <div id="cityStats" class="city-stats"></div>
-            <div id="cityMap" class="city-map"></div>
-            <span class="close-modal close-city-map-modal">&times;</span>
-        </div>
-    </div>
+
         <!-- НАСТРОЙКИ -->
     <div id="settingsModal" class="modal hidden">
         <div class="modal-content" style="max-width:440px;">
             <h3>⚙ Настройки</h3>
-            <h4 style="margin:12px 0 6px;">Уведомления</h4>
-            <label class="check-row"><input type="checkbox" id="setNotifyChk" checked> Уведомления об уровнях, XP и достижениях</label>
             <h4 style="margin:14px 0 6px;">Темы</h4>
-            <label class="check-row"><input type="radio" name="setTheme" value="light" id="setThemeLight" style="accent-color:var(--accent-color);"> Терракота</label>
-            <label class="check-row"><input type="radio" name="setTheme" value="dark" id="setThemeDark" style="accent-color:var(--accent-color);"> Dark</label>
+            <label class="check-row"><input type="radio" name="setTheme" value="terracotta" id="setThemeLight" style="accent-color:var(--accent-color);"> Терракота</label>
+            <label class="check-row"><input type="radio" name="setTheme" value="minimalistic" id="setThemeMinimal" style="accent-color:var(--accent-color);"> Минималистичная</label>
+            <label class="check-row"><input type="radio" name="setTheme" value="minimalistic-dark" id="setThemeDark" style="accent-color:var(--accent-color);"> Минималистичная тёмная</label>
             <h4 style="margin:14px 0 6px;">Внешний вид</h4>
             <div class="settings-row">
-                <span>🎨 Акцентный цвет</span>
-                <div style="display:flex;gap:6px;align-items:center;">
-                    <input type="color" id="setAccentColor" value="#3b82f6" style="width:40px;height:28px;border:1px solid var(--border-color);border-radius:6px;background:transparent;cursor:pointer;">
-                    <button id="setAccentResetBtn" class="btn-secondary">Сбросить</button>
-                </div>
             </div>
             <div class="settings-row">
                 <span>🌐 Язык интерфейса</span>
@@ -813,11 +707,6 @@
                     <option value="ru">Русский</option>
                     <option value="en">English</option>
                 </select>
-            </div>
-            <h4 style="margin:14px 0 6px;">Погода</h4>
-            <div class="settings-row">
-                <span>🌍 Город</span>
-                <input type="text" id="setWeatherCity" maxlength="60" placeholder="Самара" style="width:160px;padding:6px 8px;background:var(--bg-hover);border:1px solid var(--border-color);color:var(--text-main);">
             </div>
             <h4 style="margin:14px 0 6px;">Отчёты</h4>
             <div class="settings-row">
@@ -906,14 +795,6 @@
             <span class="close-modal close-report-modal">&times;</span>
         </div>
     </div>
-    <!-- Добавить виджет -->
-<div id="addWidgetModal" class="modal hidden">
-    <div class="modal-content" style="max-width:560px;">
-        <h3>Добавить виджет</h3>
-        <div id="addWidgetList" class="widget-pick-list"></div>
-        <span class="close-modal close-add-widget-modal">&times;</span>
-    </div>
-</div>
 
 <!-- Финансовая операция -->
 <div id="financeTxModal" class="modal hidden">
@@ -969,6 +850,5 @@
     </div>
 </div>
     <script src="dist/bundle.js"></script>
-    <script src="app.js"></script>
 </body>
 </html>

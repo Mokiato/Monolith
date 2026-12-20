@@ -3,7 +3,6 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('electronAPI', {
     // auth
     getUsers: () => ipcRenderer.invoke('get-users'),
-    autoLogin: () => ipcRenderer.invoke('auto-login'),
     weatherGet: (city) => ipcRenderer.invoke('weather-get', city),
     weatherSetCity: (city) => ipcRenderer.invoke('weather-set-city', city),
     newsGet: () => ipcRenderer.invoke('news-get'),
@@ -16,7 +15,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getProfile: () => ipcRenderer.invoke('get-profile'),
     changePassword: (d) => ipcRenderer.invoke('change-password', d),
     setPin: (d) => ipcRenderer.invoke('set-pin', d),
-    setAvatar: () => ipcRenderer.invoke('set-avatar'),
     redeemPromo: (code) => ipcRenderer.invoke('redeem-promo', code),
     track: (event, payload) => ipcRenderer.invoke('track', event, payload),
     // data
@@ -31,10 +29,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     uploadImage: () => ipcRenderer.invoke('upload-image'),
     processDroppedFile: (filePath) => ipcRenderer.invoke('process-dropped-file', filePath),
     saveImageBuffer: (buffer, ext) => ipcRenderer.invoke('save-image-buffer', { buffer, ext }),
-    getCity: () => ipcRenderer.invoke('get-city'),
     saveCity: (data) => ipcRenderer.invoke('save-city', data),
     startCityTimer: (data) => ipcRenderer.invoke('start-city-timer', data),
-    cancelCityTimer: () => ipcRenderer.invoke('cancel-city-timer'),
     completeCityTimer: (data) => ipcRenderer.invoke('complete-city-timer', data),
     saveMarkdown: (name, content) => ipcRenderer.invoke('save-markdown', { name, content }),
     saveMarkdownDir: (files) => ipcRenderer.invoke('save-markdown-dir', { files }),
@@ -64,28 +60,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
     financeGetChartData: () => ipcRenderer.invoke('finance-get-chart-data'),
     financeGetSpecial: () => ipcRenderer.invoke('finance-get-special'),
     financeGetForecast: (params) => ipcRenderer.invoke('finance-get-forecast', params),
-
     financeCreateGoal: (data) => ipcRenderer.invoke('finance-create-goal', data),
     financeUpdateGoal: (data) => ipcRenderer.invoke('finance-update-goal', data),
     financeDeleteGoal: (id) => ipcRenderer.invoke('finance-delete-goal', id),
-
     financeCreateDebt: (data) => ipcRenderer.invoke('finance-create-debt', data),
     financeUpdateDebt: (data) => ipcRenderer.invoke('finance-update-debt', data),
     financeDeleteDebt: (id) => ipcRenderer.invoke('finance-delete-debt', id),
-
     financeCreateRecurring: (data) => ipcRenderer.invoke('finance-create-recurring', data),
     financeUpdateRecurring: (data) => ipcRenderer.invoke('finance-update-recurring', data),
     financeDeleteRecurring: (id) => ipcRenderer.invoke('finance-delete-recurring', id),
-
     financeCreateTransaction: (data) => ipcRenderer.invoke('finance-create-transaction', data),
     financeUpdateTransaction: (data) => ipcRenderer.invoke('finance-update-transaction', data),
     financeDeleteTransaction: (id) => ipcRenderer.invoke('finance-delete-transaction', id),
-
-    financeAddWidget: (data) => ipcRenderer.invoke('finance-add-widget', data),
-    financeUpdateWidget: (data) => ipcRenderer.invoke('finance-update-widget', data),
-    financeRemoveWidget: (id) => ipcRenderer.invoke('finance-remove-widget', id),
-    financeReorderWidgets: (ids) => ipcRenderer.invoke('finance-reorder-widgets', ids),
-
     financeDemoFill: () => ipcRenderer.invoke('finance-demo-fill'),
     financeDemoClear: () => ipcRenderer.invoke('finance-demo-clear'),
     // board (Miro)

@@ -3,6 +3,7 @@
 // Импортирует модули и отдаёт их легаси-ядру app.js через window
 // ============================================================
 
+import '../app.js';
 import * as C from './constants';
 import * as U from './utils';
 import { bus } from './events';
@@ -16,7 +17,6 @@ import { initBoard } from './features/board';
 import { initNoteSearch } from './features/noteSearch';
 import { initQuickNote } from './features/quickNote';
 import { initHotkeysHelp } from './features/hotkeysHelp';
-import { initFinance } from './features/finance';
 // --- Экспорт в window для app.js ---
 window.__initCalendar = initCalendar;
 window.__initEditor = initEditor;

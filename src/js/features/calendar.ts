@@ -39,7 +39,7 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
     const taskViewDeleteBtn = document.getElementById('taskViewDeleteBtn')!;
     const grid = document.getElementById('mainCalendarGrid')!;
     const titleEl = document.getElementById('calendarMonthTitle')!;
-    const timeline = document.getElementById('timelineTasks')!;
+    const timeline = document.getElementById('timelineTasks');
     const listContainer = document.getElementById('tasksList')!;
     const prevMonthBtn = document.getElementById('prevMonthBtn')!;
     const nextMonthBtn = document.getElementById('nextMonthBtn')!;
@@ -301,6 +301,8 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
 
     function renderTimelineAndTasks() {
         const tasks = getTasks();
+        // Защита от падения, если таймлайн скрыт или удален
+        if (!timeline) return; 
         timeline.innerHTML = '';
 
         for (let h = 0; h < 24; h++) {
@@ -357,11 +359,18 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
                 if (task.done) item.classList.add('done');
                 if (isOverdue) item.classList.add('overdue');
 
+                // Группируем текст в отдельный блок для красивого выравнивания
                 item.innerHTML = `
-                    <input type="checkbox" class="task-done-cb" ${task.done ? 'checked' : ''} title="Выполнено">
-                    <span class="task-time">${task.start ? `${escapeHtml(task.start)} ${task.end ? `- ${escapeHtml(task.end)}` : ''}` : 'Весь день'}</span>
-                    <span>${escapeHtml(task.title)}</span>
-                    <span style="font-size:11px; color:var(--text-muted);">${task.desc ? escapeHtml(task.desc.substring(0, 30)) + '...' : ''}</span>
+                    <input type="checkbox" class="ios-task-checkbox task-done-cb" ${task.done ? 'checked' : ''} title="Выполнено">
+                    
+                    <div class="ios-task-content">
+                        <span class="ios-task-title">${escapeHtml(task.title)}</span>
+                        <span class="ios-task-time">
+                            ${task.start ? `${escapeHtml(task.start)} ${task.end ? `- ${escapeHtml(task.end)}` : ''}` : 'Весь день'}
+                            ${task.desc ? '· ' + escapeHtml(task.desc.substring(0, 40)) + (task.desc.length > 40 ? '...' : '') : ''}
+                        </span>
+                    </div>
+                    
                     <button class="task-del-btn" data-id="${task.id}">✕</button>
                 `;
 
@@ -379,7 +388,9 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
                     renderCalendar();
                 });
                 item.addEventListener('click', (e) => {
-                    if ((e.target as HTMLElement).classList.contains('task-del-btn') || (e.target as HTMLElement).classList.contains('task-done-cb')) return;
+                    // Обновляем проверку классов, чтобы клик по новым элементам не открывал модалку
+                    const target = e.target as HTMLElement;
+                    if (target.closest('.task-del-btn') || target.closest('.ios-task-checkbox')) return;
                     openTaskView(task.id);
                 });
                 attachTaskDrag(item, task.id);

@@ -1,68 +1,19 @@
 const { app, BrowserWindow, ipcMain, Tray, Menu, dialog, globalShortcut, nativeImage, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const crypto = require('crypto');
 const Database = require('better-sqlite3');
 
 // === ПУТИ / PATHS ===
 const DATA_DIR = path.join(app.getPath('userData'), 'data');
-const USERS_FILE = path.join(DATA_DIR, 'users.json');
-const LEGACY_DB = path.join(DATA_DIR, 'monolith.db');
 const WINDOW_STATE_FILE = path.join(DATA_DIR, 'window-state.json');
 const BACKUP_INTERVAL = 60 * 60 * 1000;
 const REPORTS_DIR = path.join(DATA_DIR, 'reports');
 const BACKUP_ROOT = path.join(DATA_DIR, 'backups');
-const LOGIN_ATTEMPTS_FILE = path.join(DATA_DIR, 'login-attempts.json');
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024; // 20 МБ
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 МБ
 
-function safeFilePart(s) {
-    return String(s || '').replace(/[^a-z0-9_\-]/gi, '_').slice(0, 50) || 'user';
-}
-
 let USERS_DIR = null, UPLOADS_DIR = null, DB_PATH = null;
-let mainWindow, tray, backupTimer, db = null, dbReady = null, currentUser = null;
-
-// Загружаем loginAttempts с диска для персистентности между перезапусками
-function loadLoginAttempts() {
-    try {
-        if (fs.existsSync(LOGIN_ATTEMPTS_FILE)) {
-            const data = JSON.parse(fs.readFileSync(LOGIN_ATTEMPTS_FILE, 'utf-8'));
-            // Фильтруем устаревшие записи (старше 1 часа)
-            const now = Date.now();
-            const result = {};
-            for (const [k, v] of Object.entries(data)) {
-                if (v && (v.lockedUntil > now || (v.count || 0) > 0)) {
-                    result[k] = v;
-                }
-            }
-            return result;
-        }
-    } catch (e) {}
-    return {};
-}
-
-function saveLoginAttempts() {
-    try {
-        fs.writeFileSync(LOGIN_ATTEMPTS_FILE, JSON.stringify(loginAttempts, null, 0));
-    } catch (e) {}
-}
-
-const loginAttempts = loadLoginAttempts();
-
-// Чистим устаревшие записи раз в 10 минут
-setInterval(() => {
-    const now = Date.now();
-    let changed = false;
-    for (const k of Object.keys(loginAttempts)) {
-        const a = loginAttempts[k];
-        if (a && a.lockedUntil && a.lockedUntil < now && (a.count || 0) === 0) {
-            delete loginAttempts[k];
-            changed = true;
-        }
-    }
-    if (changed) saveLoginAttempts();
-}, 10 * 60 * 1000);
+let mainWindow, tray, backupTimer, db = null, dbReady = null;
 
 // === CRASH-ЛОГИ ===
 function logCrash(err) {
@@ -91,381 +42,16 @@ process.on('uncaughtException', (err) => {
 });
 process.on('unhandledRejection', (err) => { logCrash(err); });
 
-// === ПОЛЬЗОВАТЕЛИ / USERS ===
-function loadUsers() {
-    try { if (fs.existsSync(USERS_FILE)) return JSON.parse(fs.readFileSync(USERS_FILE, 'utf-8')); } catch (e) {}
-    return { users: [] };
-}
-let loadUsersCache = { users: [] };
-function refreshUsersCache() { loadUsersCache = loadUsers(); return loadUsersCache; }
-function saveUserToStore(u) {
-    // Не перечитываем файл с диска: users.json модифицируется
-    // только этим процессом, поэтому кэш в памяти всегда актуален.
-    // refreshUsersCache() вызывается только при загрузке/логине.
-    const store = loadUsersCache;
-    const i = store.users.findIndex(x => x.login === u.login);
-    if (i >= 0) store.users[i] = u; else store.users.push(u);
-    const tmp = USERS_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(store, null, 2));
-    fs.renameSync(tmp, USERS_FILE);
-}
-function hashSecret(secret, salt) { return crypto.scryptSync(secret, salt, 64).toString('hex'); }
 function dateStr(d) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
-
-function hourOf(s) {
-  if (!s) return -1;
-  const str = String(s);
-  const m = str.match(/(?:T|\s)(\d{2}):/);
-  if (m) return Number(m[1]);
-  const d = new Date(str.replace(' ', 'T'));
-  return Number.isNaN(d.getTime()) ? -1 : d.getHours();
-}
-
-function setUserPaths(login) {
-    USERS_DIR = path.join(DATA_DIR, 'users', login);
-    UPLOADS_DIR = path.join(USERS_DIR, 'uploads');
-    DB_PATH = path.join(USERS_DIR, 'monolith.db');
-    if (!fs.existsSync(USERS_DIR)) fs.mkdirSync(USERS_DIR, { recursive: true });
+function setAppPaths() {
+    USERS_DIR = DATA_DIR; 
+    UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+    DB_PATH = path.join(DATA_DIR, 'monolith.db');
+    
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-    // Первый пользователь наследует старые данные, если они есть
-    if (!fs.existsSync(DB_PATH) && fs.existsSync(LEGACY_DB) && refreshUsersCache().users.length <= 1) {
-        try {
-            fs.copyFileSync(LEGACY_DB, DB_PATH);
-            // WAL-файлы, если есть
-            if (fs.existsSync(LEGACY_DB + '-wal')) fs.copyFileSync(LEGACY_DB + '-wal', DB_PATH + '-wal');
-            if (fs.existsSync(LEGACY_DB + '-shm')) fs.copyFileSync(LEGACY_DB + '-shm', DB_PATH + '-shm');
-        } catch (e) {}
-    }
-}
-
-// === УРОВНИ / LEVELS ===
-function xpForLevel(n) {
-    if (n <= 1) return 0;
-    if (n <= 30) return 20 * n * n + 80 * n - 100;
-    if (n <= 80) return Math.round(11.5 * n * n + 395 * n - 1900);
-    const a = 26800 / 380, b = 2700 - 199 * a, c = 103300 - 6400 * a - 80 * b;
-    return Math.round(a * n * n + b * n + c);
-}
-function levelForXp(xp) {
-    let lvl = 1;
-    for (let n = 2; n <= 200; n++) { if (xp >= xpForLevel(n)) lvl = n; else break; }
-    return lvl;
-}
-const RANK_TITLES = [
-    'Новичок', 'Ученик', 'Подмастерье', 'Стажёр', 'Начинающий', 'Искатель', 'Путешественник', 'Исследователь', 'Первопроходец', 'Странник',
-    'Посвящённый', 'Испытатель', 'Смельчак', 'Преодолевший', 'Упорный', 'Настойчивый', 'Трудяга', 'Труженик', 'Боец', 'Воин',
-    'Закалённый', 'Опытный', 'Умелый', 'Искусный', 'Ловкий', 'Зоркий', 'Стойкий', 'Крепкий', 'Мастер', 'Профессионал',
-    'Знаток', 'Специалист', 'Эксперт', 'Наставник', 'Хранитель', 'Защитник', 'Страж', 'Ветеран', 'Мастер своего дела', 'Признанный',
-    'Мудрый', 'Зрелый', 'Стойкий', 'Несгибаемый', 'Непоколебимый', 'Неустрашимый', 'Бесстрашный', 'Отважный', 'Дерзкий', 'Азартный',
-    'Виртуоз', 'Маэстро', 'Ас', 'Грандмастер', 'Легенда в душе', 'Живая легенда', 'Герой', 'Победитель', 'Триумфатор', 'Чемпион',
-    'Избранный', 'Великий', 'Могучий', 'Властелин', 'Повелитель', 'Хранитель равновесия', 'Страж порядка', 'Защитник миров', 'Спаситель', 'Освободитель',
-    'Просветлённый', 'Пробуждённый', 'Вознесшийся', 'Извечный', 'Бессмертный', 'Вечный', 'Абсолют', 'Совершенство', 'Идеал', 'Непревзойдённый',
-    'Архитектор', 'Творец', 'Созидатель', 'Первооткрыватель', 'Провозвестник', 'Пророк', 'Оракул', 'Проводник', 'Миротворец', 'Гармонизатор',
-    'Беспредельный', 'Бесконечный', 'Безграничный', 'Вневременной', 'Вездесущий', 'Всевидящий', 'Всезнающий', 'Всемогущий', 'Богоподобный', 'Абсолютная легенда',
-    ...Array(49).fill('Абсолютная легенда'),
-    ...Array(50).fill('VIP'),
-    'MVP'
-];
-const RANKS = RANK_TITLES.map((title, i) => [i + 1, title]);
-function rankForLevel(l) { let r = RANKS[0][1]; for (const [lv, name] of RANKS) if (l >= lv) r = name; return r; }
-
-// === ДОСТИЖЕНИЯ / ACHIEVEMENTS ===
-const ACH = [
-    { id: 'first_note', name: 'Первая строчка', name_en: 'First Line', desc: 'Создайте свою первую заметку', desc_en: 'Create your first note', exp: 50, icon: '🏆', c: x => x.notes.length >= 1 },
-    { id: 'notes_10', name: 'Борзописец (I)', name_en: 'Speedwriter (I)', desc: 'Создайте 10 заметок', desc_en: 'Create 10 notes', exp: 100, icon: '🏆', c: x => x.notes.length >= 10 },
-    { id: 'notes_50', name: 'Графоман (II)', name_en: 'Graphomaniac (II)', desc: 'Создайте 50 заметок', desc_en: 'Create 50 notes', exp: 250, icon: '🏆', c: x => x.notes.length >= 50 },
-    { id: 'notes_100', name: 'Летописец (III)', name_en: 'Chronicler (III)', desc: 'Создайте 100 заметок', desc_en: 'Create 100 notes', exp: 500, icon: '🏆', c: x => x.notes.length >= 100 },
-    { id: 'notes_250', name: 'Писатель-монолит (IV)', name_en: 'Monolith Writer (IV)', desc: 'Создайте 250 заметок', desc_en: 'Create 250 notes', exp: 1000, icon: '🏆', c: x => x.notes.length >= 250 },
-    { id: 'first_folder', name: 'Порядок превыше всего', name_en: 'Order Above All', desc: 'Создайте первую папку', desc_en: 'Create your first folder', exp: 50, icon: '🏆', c: x => x.cats.filter(c => c.id !== 'system_uncategorized').length >= 1 },
-    { id: 'folders_10', name: 'Архитектор', name_en: 'Architect', desc: 'Создайте 10 папок', desc_en: 'Create 10 folders', exp: 150, icon: '🏆', c: x => x.cats.filter(c => c.id !== 'system_uncategorized').length >= 10 },
-    { id: 'subfolder_3', name: 'Глубокое залегание', name_en: 'Deep Nesting', desc: 'Создайте подпапку 3-го уровня', desc_en: 'Create a 3rd-level subfolder', exp: 150, icon: '🏆', c: x => maxDepth(x.cats) >= 3 },
-    { id: 'first_image', name: 'Картинка стоит тысячи слов', name_en: 'A Picture Is Worth 1000 Words', desc: 'Вставьте первое изображение', desc_en: 'Insert your first image', exp: 75, icon: '🏆', c: x => x.notes.some(n => (n.content || '').includes('<img')) },
-    { id: 'images_10', name: 'Фотограф', name_en: 'Photographer', desc: 'Вставьте 10 изображений', desc_en: 'Insert 10 images', exp: 200, icon: '🏆', c: x => x.notes.reduce((s, n) => s + ((n.content || '').match(/<img/g) || []).length, 0) >= 10 },
-    { id: 'first_delete', name: 'Хозяин своей истории', name_en: 'Master of Your History', desc: 'Удалите первую заметку', desc_en: 'Delete your first note', exp: 25, icon: '🏆', c: x => x.notes.some(n => n.deleted === 1) },
-    { id: 'notes_with_links', name: 'Мастер связей', name_en: 'Link Master', desc: 'Создайте заметку со ссылкой', desc_en: 'Create a note with a link', exp: 50, icon: '🏆', c: x => x.notes.some(n => (n.content || '').includes('<a ')) },
-    { id: 'first_task', name: 'Первый шаг', name_en: 'First Step', desc: 'Создайте первую задачу', desc_en: 'Create your first task', exp: 50, icon: '🏆', c: x => x.tasks.length >= 1 },
-    { id: 'tasks_10', name: 'Плановик (I)', name_en: 'Planner (I)', desc: 'Создайте 10 задач', desc_en: 'Create 10 tasks', exp: 100, icon: '🏆', c: x => x.tasks.length >= 10 },
-    { id: 'tasks_50', name: 'Стратег (II)', name_en: 'Strategist (II)', desc: 'Создайте 50 задач', desc_en: 'Create 50 tasks', exp: 250, icon: '🏆', c: x => x.tasks.length >= 50 },
-    { id: 'tasks_100', name: 'Тактик (III)', name_en: 'Tactician (III)', desc: 'Создайте 100 задач', desc_en: 'Create 100 tasks', exp: 500, icon: '🏆', c: x => x.tasks.length >= 100 },
-    { id: 'task_complete_5', name: 'Галочка (I)', name_en: 'Checkmark (I)', desc: 'Отметьте 5 задач выполненными', desc_en: 'Complete 5 tasks', exp: 75, icon: '🏆', c: x => x.tasks.filter(t => t.done === 1).length >= 5 },
-    { id: 'task_complete_25', name: 'Достигатор (II)', name_en: 'Achiever (II)', desc: 'Отметьте 25 задач', desc_en: 'Complete 25 tasks', exp: 200, icon: '🏆', c: x => x.tasks.filter(t => t.done === 1).length >= 25 },
-    { id: 'task_complete_100', name: 'Мастер продуктивности (III)', name_en: 'Productivity Master (III)', desc: 'Отметьте 100 задач', desc_en: 'Complete 100 tasks', exp: 500, icon: '🏆', c: x => x.tasks.filter(t => t.done === 1).length >= 100 },
-    { id: 'full_calendar', name: 'Занято', name_en: 'Fully Booked', desc: 'Задачи на все дни недели', desc_en: 'Tasks on every day of the week', exp: 200, icon: '🏆', c: x => hasFullWeek(x.tasks) },
-    { id: 'task_with_time', name: 'Пунктуальность', name_en: 'Punctuality', desc: 'Задача с точным временем', desc_en: 'Task with exact time', exp: 50, icon: '🏆', c: x => x.tasks.some(t => t.end) },
-    { id: 'task_desc', name: 'Мелочи важны', name_en: 'Details Matter', desc: 'Добавьте описание к задаче', desc_en: 'Add a description to a task', exp: 50, icon: '🏆', c: x => x.tasks.some(t => t.desc) },
-    { id: 'streak_3', name: 'Заряженный (I)', name_en: 'Charged (I)', desc: '3 дня подряд', desc_en: '3 days in a row', exp: 75, icon: '🏆', c: x => (x.user.streak?.max || 0) >= 3 },
-    { id: 'streak_7', name: 'Железная воля (II)', name_en: 'Iron Will (II)', desc: '7 дней подряд', desc_en: '7 days in a row', exp: 150, icon: '🏆', c: x => (x.user.streak?.max || 0) >= 7 },
-    { id: 'streak_14', name: 'Режим (III)', name_en: 'Regime (III)', desc: '14 дней подряд', desc_en: '14 days in a row', exp: 250, icon: '🏆', c: x => (x.user.streak?.max || 0) >= 14 },
-    { id: 'streak_30', name: 'Монолит (IV)', name_en: 'Monolith (IV)', desc: '30 дней подряд', desc_en: '30 days in a row', exp: 500, icon: '🏆', c: x => (x.user.streak?.max || 0) >= 30 },
-    { id: 'streak_100', name: 'Хранитель порога (V)', name_en: 'Threshold Guardian (V)', desc: '100 дней подряд', desc_en: '100 days in a row', exp: 1000, icon: '🏆', c: x => (x.user.streak?.max || 0) >= 100 },
-    { id: 'streak_150', name: 'Хранитель порога (VI)', name_en: 'Threshold Guardian (VI)', desc: '150 дней подряд', desc_en: '150 days in a row', exp: 1500, icon: '🏆', c: x => (x.user.streak?.max || 0) >= 150 },
-    { id: 'streak_300', name: 'Хранитель порога (VII)', name_en: 'Threshold Guardian (VII)', desc: '300 дней подряд', desc_en: '300 days in a row', exp: 2000, icon: '🏆', c: x => (x.user.streak?.max || 0) >= 300 },
-    { id: 'streak_365', name: 'Хранитель порога (VIII)', name_en: 'Threshold Guardian (VIII)', desc: '365 дней подряд', desc_en: '365 days in a row', exp: 2500, icon: '🏆', c: x => (x.user.streak?.max || 0) >= 365 },
-    { id: 'streak_broken', name: 'Человек, который умеет проигрывать', name_en: 'The Man Who Can Lose', desc: 'Прервите серию (впервые)', desc_en: 'Break your streak (first time)', exp: 15, icon: '🏆', c: x => x.user.streak?.broken === true },
-    { id: 'night_owl', name: 'Ночная сова', name_en: 'Night Owl', desc: 'Заметка или задача 00:00–05:00', desc_en: 'Note or task between 00:00–05:00', exp: 50, icon: '🏆', c: x => createdInHours(x, 0, 5) >= 1 },
-    { id: 'night_owl_bonus', name: 'Полуночный воин', name_en: 'Midnight Warrior', desc: '10 заметок после полуночи', desc_en: '10 notes after midnight', exp: 150, icon: '🏆', c: x => x.notes.filter(n => hourOf(n.created_at) < 5).length >= 10 },
-    { id: 'morning_person', name: 'Жаворонок', name_en: 'Early Bird', desc: 'Заметка или задача 05:00–07:00', desc_en: 'Note or task 05:00–07:00', exp: 50, icon: '🏆', c: x => createdInHours(x, 5, 7) >= 1 },
-    { id: 'first_weekend', name: 'Выходной не для отдыха', name_en: 'Weekend Is Not for Rest', desc: 'Задача в субботу или воскресенье', desc_en: 'Task on Saturday or Sunday', exp: 50, icon: '🏆', c: x => x.tasks.some(t => { const d = new Date(t.date + 'T00:00:00'); return d.getDay() === 0 || d.getDay() === 6; }) },
-    { id: 'rich_format', name: 'Типографист (I)', name_en: 'Typographer (I)', desc: '5 разных стилей текста', desc_en: '5 different text styles', exp: 75, icon: '🏆', c: x => Object.keys(x.st.formats || {}).length >= 5 },
-    { id: 'rich_format_advanced', name: 'Издатель (II)', name_en: 'Publisher (II)', desc: '10 типов форматирования', desc_en: '10 formatting types', exp: 200, icon: '🏆', c: x => Object.keys(x.st.formats || {}).length >= 10 },
-    { id: 'color_set', name: 'Краски жизни', name_en: 'Colors of Life', desc: 'Заметка с нестандартным цветом', desc_en: 'Note with custom color', exp: 50, icon: '🏆', c: x => x.notes.some(n => n.color && n.color !== '#3498db') },
-    { id: 'icon_set', name: 'Личный стиль', name_en: 'Personal Style', desc: 'Заметка с нестандартной иконкой', desc_en: 'Note with custom icon', exp: 50, icon: '🏆', c: x => x.notes.some(n => n.icon && n.icon !== '📄') },
-    { id: 'edit_avatar', name: 'Свой стиль', name_en: 'Your Style', desc: 'Смените аватарку в профиле', desc_en: 'Change your avatar in profile', exp: 50, icon: '🏆', c: x => x.st.avatarChanged === true },
-    { id: 'level_5', name: 'Исследователь', name_en: 'Explorer', desc: 'Достигните 5-го уровня', desc_en: 'Reach level 5', exp: 100, icon: '🏆', c: x => x.level >= 5 },
-    { id: 'level_10', name: 'Летописец', name_en: 'Chronicler', desc: 'Достигните 10-го уровня', desc_en: 'Reach level 10', exp: 200, icon: '🏆', c: x => x.level >= 10 },
-    { id: 'level_25', name: 'Творец', name_en: 'Creator', desc: 'Достигните 25-го уровня', desc_en: 'Reach level 25', exp: 500, icon: '🏆', c: x => x.level >= 25 },
-    { id: 'level_50', name: 'Легенда', name_en: 'Legend', desc: 'Достигните 50-го уровня', desc_en: 'Reach level 50', exp: 1000, icon: '🏆', c: x => x.level >= 50 },
-    { id: 'first_backup', name: 'Страховка', name_en: 'Insurance', desc: 'Первый бэкап (вручную или авто)', desc_en: 'First backup (manual or auto)', exp: 100, icon: '🏆', c: x => x.st.backupHappened === true },
-    { id: 'empty_folder', name: 'Чистый лист', name_en: 'Clean Slate', desc: 'Папка создана и полностью очищена', desc_en: 'Folder created and fully emptied', exp: 75, icon: '🏆', c: x => x.st.emptyFolder === true },
-    { id: 'search_note', name: 'Нашёл иголку в стоге сена', name_en: 'Needle in a Haystack', desc: 'Найдите заметку через поиск', desc_en: 'Find a note via search', exp: 50, icon: '🏆', c: x => x.st.searchHit === true },
-    { id: 'five_tabs', name: 'Многозадачник', name_en: 'Multitasker', desc: '5 папок за 30 минут', desc_en: '5 folders in 30 minutes', exp: 100, icon: '🏆', c: x => fiveIn30(x.st.folderOpens) },
-    { id: 'drag_drop_foto', name: 'Перетащи и отпусти', name_en: 'Drag & Drop', desc: 'Картинка через Drag&Drop', desc_en: 'Image via drag & drop', exp: 100, icon: '🏆', c: x => x.st.dragDropFoto === true },
-    { id: 'rename_folder', name: 'Переименование', name_en: 'Renaming', desc: 'Переименуйте папку', desc_en: 'Rename a folder', exp: 50, icon: '🏆', c: x => x.st.renameFolder === true },
-    { id: 'ten_words', name: 'Минималист', name_en: 'Minimalist', desc: 'Заметка ровно из 10 слов', desc_en: 'Note with exactly 10 words', exp: 150, icon: '🏆', c: x => x.notes.some(n => { const w = (n.content || '').replace(/<[^>]*>/g, '').trim(); return w && w.split(/\s+/).length === 10; }) },
-    { id: 'journal_7', name: 'Дневник жизни', name_en: 'Life Journal', desc: 'Заметка каждый день неделю', desc_en: 'Note every day for a week', exp: 300, icon: '🏆', c: x => hasConsecutiveDays(x.notes.map(n => (n.created_at || '').slice(0, 10)), 7) },
-    { id: 'list_master', name: 'Король списков', name_en: 'List King', desc: 'Заметка с 10+ пунктами списка', desc_en: 'Note with 10+ list items', exp: 150, icon: '🏆', c: x => x.notes.some(n => ((n.content || '').match(/<li>/g) || []).length >= 10) },
-    { id: 'screenshot_editor', name: 'Скриншот-мастер', name_en: 'Screenshot Master', desc: 'Вставьте скриншот в заметку', desc_en: 'Paste a screenshot into a note', exp: 100, icon: '🏆', c: x => x.st.screenshotInserted === true },
-    { id: 'time_traveler', name: 'Путешественник во времени', name_en: 'Time Traveler', desc: 'Задача с прошедшей датой', desc_en: 'Task with a past date', exp: 75, icon: '🏆', c: x => { const t = dateStr(new Date()); return x.tasks.some(k => k.date && k.date < t); } },
-    { id: 'overdue_hero', name: 'Герой аврала', name_en: 'Crunch Hero', desc: 'Выполните задачу в день дедлайна', desc_en: 'Complete a task on its deadline day', exp: 50, icon: '🏆', c: x => x.st.overdueHero === true },
-    { id: 'saturday_planner', name: 'Выходной не для отдыха', name_en: 'Weekend Not for Rest', desc: '3 задачи на субботу/воскресенье', desc_en: '3 tasks on Sat/Sun', exp: 150, icon: '🏆', c: x => x.tasks.filter(k => { const d = new Date(k.date + 'T00:00:00'); return d.getDay() === 0 || d.getDay() === 6; }).length >= 3 },
-    { id: 'friday_13', name: 'Пятница 13-е', name_en: 'Friday the 13th', desc: 'Откройте приложение в пятницу 13-го', desc_en: 'Open the app on Friday the 13th', exp: 300, icon: '🏆', c: x => x.now.getDay() === 5 && x.now.getDate() === 13 },
-    { id: 'moon_phase', name: 'Лунный свет', name_en: 'Moonlight', desc: 'Создайте заметку в полнолуние', desc_en: 'Create a note on full moon', exp: 200, icon: '🏆', c: x => x.notes.some(n => isFullMoonDate((n.created_at || '').slice(0, 10))) },
-    { id: 'birthday_note0', name: 'С днём рождения, Monolith!', name_en: 'Happy Birthday, Monolith!', desc: 'Откройте приложение 9 августа', desc_en: 'Open the app on August 9', exp: 500, icon: '🏆', c: x => x.now.getMonth() === 7 && x.now.getDate() === 9 },
-    { id: 'birthday_note1', name: 'Monolith — 1 год!', name_en: 'Monolith — 1 Year!', desc: 'Откройте приложение 9 августа 2027', desc_en: 'Open the app on August 9, 2027', exp: 500, icon: '🏆', c: x => x.now.getFullYear() === 2027 && x.now.getMonth() === 7 && x.now.getDate() === 9 },
-    { id: 'new_year_eve', name: 'Новогодняя ёлка', name_en: 'New Year Tree', desc: 'Создайте заметку 31 декабря', desc_en: 'Create a note on Dec 31', exp: 500, icon: '🏆', c: x => x.notes.some(n => { const dt = new Date((n.created_at || '').slice(0, 10) + 'T00:00:00'); return dt.getMonth() === 11 && dt.getDate() === 31; }) },
-    { id: 'new_year_eve2027', name: '2027 Встречает!', name_en: '2027 Welcomes!', desc: 'Заметка 31 декабря с 20:00 до полуночи', desc_en: 'Note on Dec 31 from 8PM to midnight', exp: 100, icon: '🏆', c: x => x.notes.some(n => { const dt = new Date((n.created_at || '').replace(' ', 'T')); return dt.getMonth() === 11 && dt.getDate() === 31 && dt.getHours() >= 20; }) },
-    { id: 'midnight_mission', name: 'Операция «Полночь»', name_en: 'Operation Midnight', desc: 'Заметки в 00:01, 00:02 и 00:03', desc_en: 'Notes at 00:01, 00:02 and 00:03', exp: 150, icon: '🏆', c: x => { const by = {}; x.notes.forEach(n => { const dt = new Date((n.created_at || '').replace(' ', 'T')); if (dt.getHours() === 0 && dt.getMinutes() >= 1 && dt.getMinutes() <= 3) { const d = (n.created_at || '').slice(0, 10); (by[d] = by[d] || new Set()).add(dt.getMinutes()); } }); return Object.values(by).some(s => s.has(1) && s.has(2) && s.has(3)); } },
-    { id: 'theme_switcher', name: 'Хамелеон', name_en: 'Chameleon', desc: 'Смените тему и обратно за минуту', desc_en: 'Switch theme and back within a minute', exp: 50, icon: '🏆', c: x => { const log = x.st.themeLog || []; for (let i = 1; i < log.length; i++) if (log[i].dark !== log[i - 1].dark && log[i].t - log[i - 1].t <= 60000) return true; return false; } },
-    { id: 'old_new_year', name: 'Старый Новый год', name_en: 'Old New Year', desc: 'Откройте приложение 14 января', desc_en: 'Open the app on January 14', exp: 150, icon: '🏆', c: x => x.now.getMonth() === 0 && x.now.getDate() === 14 },
-    { id: 'march_8', name: 'С 8 марта!', name_en: "Happy Women's Day!", desc: 'Откройте приложение 8 марта', desc_en: 'Open the app on March 8', exp: 200, icon: '🏆', c: x => x.now.getMonth() === 2 && x.now.getDate() === 8 },
-    { id: 'cosmonaut', name: 'Космический полёт', name_en: 'Space Flight', desc: 'Откройте приложение 12 апреля', desc_en: 'Open the app on April 12', exp: 200, icon: '🏆', c: x => x.now.getMonth() === 3 && x.now.getDate() === 12 },
-    { id: 'may_9', name: 'День Победы!', name_en: 'Victory Day!', desc: 'Откройте приложение 9 мая', desc_en: 'Open the app on May 9', exp: 200, icon: '🏆', c: x => x.now.getMonth() === 4 && x.now.getDate() === 9 },
-    { id: 'halloween', name: 'Хэллоуин!', name_en: 'Happy Halloween!', desc: 'Откройте приложение 31 октября', desc_en: 'Open the app on October 31', exp: 200, icon: '🏆', c: x => x.now.getMonth() === 9 && x.now.getDate() === 31 },
-    { id: 'insomnia', name: 'Не спится?', name_en: "Can't Sleep?", desc: '???', desc_en: '???', exp: 100, icon: '🌙', c: x => (x.st.nightLogins || 0) >= 3 },
-    { id: 'matrix', name: 'Матрица', name_en: 'Matrix', desc: '???', desc_en: '???', exp: 150, icon: '💊', c: x => x.st.matrix === true },
-    { id: 'alive', name: 'Оно живое!', name_en: "It's Alive!", desc: '???', desc_en: '???', exp: 10, icon: '👾', c: x => x.st.logoAlive === true },
-    { id: 'yoga', name: 'Йога', name_en: 'Yoga', desc: '???', desc_en: '???', exp: 100, icon: '🧘', c: x => x.st.yogaDone === true },
-    { id: 'developer', name: 'Разработчик', name_en: 'Developer', desc: '???', desc_en: '???', exp: 555, icon: '🛠️', c: x => x.st.devCode === true },
-    { id: 'first_board', icon: '💡', name: 'Рождение идеи', name_en: 'Birth of an Idea', desc: 'Создайте свою первую визуальную доску', desc_en: 'Create your first visual board', exp: 100, c: x => (x.st.board_created || 0) >= 1 },
-    { id: 'boards_5', icon: '🗂', name: 'Мастер проектов', name_en: 'Project Master', desc: 'Создайте 5 визуальных досок', desc_en: 'Create 5 visual boards', exp: 250, c: x => (x.st.board_created || 0) >= 5 },
-    { id: 'boards_10', icon: '🏗', name: 'Визуальный архитектор', name_en: 'Visual Architect', desc: 'Создайте 10 визуальных досок', desc_en: 'Create 10 visual boards', exp: 500, c: x => (x.st.board_created || 0) >= 10 },
-    { id: 'first_sticker', icon: '📝', name: 'Первая мысль', name_en: 'First Thought', desc: 'Разместите свой первый стикер-заметку на холсте', desc_en: 'Place your first sticky note on the canvas', exp: 50, c: x => (x.st.board_sticky || 0) >= 1 },
-    { id: 'sticker_creator', icon: '🎨', name: 'Стикер-арт', name_en: 'Sticker Art', desc: 'Разместите 10 заметок-стикеров на доске', desc_en: 'Place 10 sticky notes on the board', exp: 100, c: x => (x.st.board_sticky || 0) >= 10 },
-    { id: 'sticker_100', icon: '🏆', name: 'Мастер стикеров', name_en: 'Sticker Master', desc: 'Разместите 100 заметок-стикеров на доске', desc_en: 'Place 100 sticky notes on the board', exp: 500, c: x => (x.st.board_sticky || 0) >= 100 },
-    { id: 'image_on_board', icon: '🖼', name: 'Визуальный код', name_en: 'Visual Code', desc: 'Впервые перетащите или вставьте изображение на холст', desc_en: 'Drag or paste an image onto the canvas for the first time', exp: 75, c: x => (x.st.board_image || 0) >= 1 },
-    { id: 'clean_slate', icon: '🧹', name: 'Творческий кризис', name_en: 'Creative Crisis', desc: 'Удалите все стикеры с холста и начните сначала', desc_en: 'Delete all stickers from the canvas and start over', exp: 100, c: x => (x.st.board_clean_slate || 0) >= 1 },
-    { id: 'daily_board', icon: '📆', name: 'Планер', name_en: 'Planner', desc: 'Открывайте доску 5 дней подряд', desc_en: 'Open the board 5 days in a row', exp: 200, c: x => (x.st.board_day_streak || 0) >= 5 },
-    { id: 'first_brick', icon: '🧱', name: 'Первый кирпич', name_en: 'First Brick', desc: 'Постройте своё первое здание в городе', desc_en: 'Build your first city building', exp: 50, c: x => (x.user.city?.totalBuildings || 0) >= 1 },
-    { id: 'builder_10', icon: '🧱', name: 'Строитель-любитель', name_en: 'Amateur Builder', desc: 'Постройте 10 зданий', desc_en: 'Build 10 buildings', exp: 100, c: x => (x.user.city?.totalBuildings || 0) >= 10 },
-    { id: 'builder_50', icon: '🏗', name: 'Прораб', name_en: 'Foreman', desc: 'Постройте 50 зданий', desc_en: 'Build 50 buildings', exp: 250, c: x => (x.user.city?.totalBuildings || 0) >= 50 },
-    { id: 'builder_100', icon: '🏙', name: 'Градостроитель', name_en: 'City Planner', desc: 'Постройте 100 зданий', desc_en: 'Build 100 buildings', exp: 500, c: x => (x.user.city?.totalBuildings || 0) >= 100 },
-    { id: 'builder_250', icon: '📐', name: 'Главный архитектор', name_en: 'Chief Architect', desc: 'Постройте 250 зданий', desc_en: 'Build 250 buildings', exp: 1000, c: x => (x.user.city?.totalBuildings || 0) >= 250 },
-    { id: 'builder_1000', icon: '🌆', name: 'Созидатель', name_en: 'Creator', desc: 'Постройте 1000 зданий', desc_en: 'Build 1000 buildings', exp: 2500, c: x => (x.user.city?.totalBuildings || 0) >= 1000 },
-    { id: 'small_house', icon: '🏠', name: 'Домик в деревне', name_en: 'Countryside House', desc: 'Постройте первое маленькое здание (таймер < 1 часа)', desc_en: 'Build your first small building (timer < 1 hour)', exp: 75, c: x => (x.user.city?.buildings || []).some(b => b.size === 'small') },
-    { id: 'medium_house', icon: '🏘', name: 'Дом с мезонином', name_en: 'Mezzanine House', desc: 'Постройте первое среднее здание (таймер 1–3 часа)', desc_en: 'Build your first medium building (timer 1–3 hours)', exp: 150, c: x => (x.user.city?.buildings || []).some(b => b.size === 'medium') },
-    { id: 'big_house', icon: '🏢', name: 'Особняк', name_en: 'Mansion', desc: 'Постройте первое большое здание (таймер 3–5 часов)', desc_en: 'Build your first large building (timer 3–5 hours)', exp: 300, c: x => (x.user.city?.buildings || []).some(b => b.size === 'large') },
-    { id: 'mega_house', icon: '🌇', name: 'Небоскрёб', name_en: 'Skyscraper', desc: 'Постройте первое огромное здание (таймер > 5 часов)', desc_en: 'Build your first huge building (timer > 5 hours)', exp: 500, c: x => (x.user.city?.buildings || []).some(b => b.size === 'huge') },
-    { id: 'district_1', icon: '🏘', name: 'Основатель района', name_en: 'District Founder', desc: 'Улучшите Жилой район до 10-го уровня (300 зданий)', desc_en: 'Upgrade Residential district to level 10 (300 buildings)', exp: 500, c: x => (((x.user.city || {}).districts || [])[0]?.buildings || 0) >= 300 },
-    { id: 'district_all', icon: '🗺', name: 'Градостроительный план', name_en: 'Master Plan', desc: 'Достигните 1-го уровня улучшения во всех открытых районах', desc_en: 'Reach upgrade level 1 in all open districts', exp: 400, c: x => cityDistrictAll(x) },
-    { id: 'timer_cancel', icon: '🚧', name: 'Заброшка', name_en: 'Abandoned', desc: 'Потеряйте таймер стройки, закрыв приложение (впервые)', desc_en: 'Lose a building timer by closing the app (first time)', exp: 25, c: x => x.st.timerCancelFirst === true },
-    { id: 'city_level_10', icon: '🏅', name: 'Золотой статус', name_en: 'Gold Status', desc: 'Достигните 10-го уровня города (250 зданий)', desc_en: 'Reach city level 10 (250 buildings)', exp: 300, c: x => (x.user.city?.totalBuildings || 0) >= 250 },
-    { id: 'city_level_15', icon: '👑', name: 'Столица', name_en: 'Capital', desc: 'Достигните 15-го уровня города (600 зданий)', desc_en: 'Reach city level 15 (600 buildings)', exp: 500, c: x => (x.user.city?.totalBuildings || 0) >= 600 },
-    { id: 'port_unlock', icon: '⚓', name: 'Выход к морю', name_en: 'Seaside Access', desc: 'Откройте район «Порт»', desc_en: 'Unlock the Port district', exp: 500, c: x => cityOpen(x, 6) },
-    { id: 'airport_unlock', icon: '✈️', name: 'Крылья', name_en: 'Wings', desc: 'Откройте район «Аэропорт»', desc_en: 'Unlock the Airport district', exp: 600, c: x => cityOpen(x, 7) },
-    { id: 'diplomatic_unlock', icon: '🏛', name: 'Мировая арена', name_en: 'Global Stage', desc: 'Откройте район «Дипломатический»', desc_en: 'Unlock the Diplomatic district', exp: 1500, c: x => cityOpen(x, 9) },
-    { id: 'city_max_level', icon: '⚡', name: 'Асгард', name_en: 'Asgard', desc: 'Достигните 25-го уровня города (10 000 зданий)', desc_en: 'Reach city level 25 (10,000 buildings)', exp: 5000, c: x => (x.user.city?.totalBuildings || 0) >= 10000 },
-    { id: 'district_max_level', icon: '💎', name: 'Вершина совершенства', name_en: 'Pinnacle of Perfection', desc: 'Достигните 10-го уровня улучшения (300 зданий) в любом районе', desc_en: 'Reach upgrade level 10 (300 buildings) in any district', exp: 2000, c: x => ((x.user.city || {}).districts || []).some(d => (d.buildings || 0) >= 300) },
-];
-// === ACH LOOKUP MAP ===
-const ACH_BY_ID = new Map(ACH.map(a => [a.id, a]));
-
-// === ПРОГРЕСС ДОСТИЖЕНИЙ (текущее значение / цель) ===
-const ACH_PROGRESS = {
-    first_note: x => [x.notes.length, 1],
-    notes_10: x => [x.notes.length, 10],
-    notes_50: x => [x.notes.length, 50],
-    notes_100: x => [x.notes.length, 100],
-    notes_250: x => [x.notes.length, 250],
-    first_folder: x => [x.cats.filter(c => c.id !== 'system_uncategorized').length, 1],
-    folders_10: x => [x.cats.filter(c => c.id !== 'system_uncategorized').length, 10],
-    first_image: x => [x.notes.filter(n => (n.content || '').includes('<img')).length, 1],
-    images_10: x => [x.notes.reduce((s, n) => s + ((n.content || '').match(/<img/g) || []).length, 0), 10],
-    first_delete: x => [x.notes.filter(n => n.deleted === 1).length, 1],
-    first_task: x => [x.tasks.length, 1],
-    tasks_10: x => [x.tasks.length, 10],
-    tasks_50: x => [x.tasks.length, 50],
-    tasks_100: x => [x.tasks.length, 100],
-    task_complete_5: x => [x.tasks.filter(t => t.done === 1).length, 5],
-    task_complete_25: x => [x.tasks.filter(t => t.done === 1).length, 25],
-    task_complete_100: x => [x.tasks.filter(t => t.done === 1).length, 100],
-    streak_3: x => [x.user.streak?.max || 0, 3],
-    streak_7: x => [x.user.streak?.max || 0, 7],
-    streak_14: x => [x.user.streak?.max || 0, 14],
-    streak_30: x => [x.user.streak?.max || 0, 30],
-    streak_100: x => [x.user.streak?.max || 0, 100],
-    streak_150: x => [x.user.streak?.max || 0, 150],
-    streak_300: x => [x.user.streak?.max || 0, 300],
-    streak_365: x => [x.user.streak?.max || 0, 365],
-    night_owl_bonus: x => [x.notes.filter(n => hourOf(n.created_at) < 5).length, 10],
-    rich_format: x => [Object.keys(x.st.formats || {}).length, 5],
-    rich_format_advanced: x => [Object.keys(x.st.formats || {}).length, 10],
-    level_5: x => [x.level, 5],
-    level_10: x => [x.level, 10],
-    level_25: x => [x.level, 25],
-    level_50: x => [x.level, 50],
-    list_master: x => [Math.max(0, ...x.notes.map(n => ((n.content || '').match(/<li>/g) || []).length), 0), 10],
-    first_board: x => [x.st.board_created || 0, 1],
-    boards_5: x => [x.st.board_created || 0, 5],
-    boards_10: x => [x.st.board_created || 0, 10],
-    first_sticker: x => [x.st.board_sticky || 0, 1],
-    sticker_creator: x => [x.st.board_sticky || 0, 10],
-    sticker_100: x => [x.st.board_sticky || 0, 100],
-    image_on_board: x => [x.st.board_image || 0, 1],
-    daily_board: x => [x.st.board_day_streak || 0, 5],
-    insomnia: x => [x.st.nightLogins || 0, 3],
-    first_brick: x => [x.user.city?.totalBuildings || 0, 1],
-    builder_10: x => [x.user.city?.totalBuildings || 0, 10],
-    builder_50: x => [x.user.city?.totalBuildings || 0, 50],
-    builder_100: x => [x.user.city?.totalBuildings || 0, 100],
-    builder_250: x => [x.user.city?.totalBuildings || 0, 250],
-    builder_1000: x => [x.user.city?.totalBuildings || 0, 1000],
-    city_level_10: x => [x.user.city?.totalBuildings || 0, 250],
-    city_level_15: x => [x.user.city?.totalBuildings || 0, 600],
-    city_max_level: x => [x.user.city?.totalBuildings || 0, 10000],
-    district_1: x => [((((x.user.city || {}).districts || [])[0]) || {}).buildings || 0, 300],
-    district_max_level: x => [Math.max(0, ...((x.user.city || {}).districts || []).map(d => d.buildings || 0), 0), 300]
-};
-
-function createdInHours(x, from, to) {
-    return x.notes.filter(n => { const h = hourOf(n.created_at); return h >= from && h < to; }).length +
-        x.tasks.filter(t => { const h = hourOf(t.created_at); return h >= from && h < to; }).length;
-}
-function maxDepth(cats) {
-    const byId = {}; cats.forEach(c => byId[c.id] = c);
-    let max = 1;
-    cats.forEach(c => { let d = 1, cur = c, g = 0; while (cur.parent_id && byId[cur.parent_id] && g < 10) { cur = byId[cur.parent_id]; d++; g++; } max = Math.max(max, d); });
-    return max;
-}
-function hasFullWeek(tasks) {
-    const dates = new Set(tasks.map(t => t.date));
-    for (const d of dates) {
-        const dt = new Date(d + 'T00:00:00');
-        const dow = (dt.getDay() + 6) % 7;
-        const monday = dt.getTime() - dow * 86400000;
-        let ok = true;
-        for (let i = 0; i < 7; i++) if (!dates.has(dateStr(new Date(monday + i * 86400000)))) { ok = false; break; }
-        if (ok) return true;
-    }
-    return false;
-}
-function isFullMoonDate(dstr) {
-    if (!dstr) return false;
-    const d = new Date(dstr + 'T12:00:00');
-    if (isNaN(d)) return false;
-    const synodic = 29.53058867;
-    const ref = new Date('2000-01-06T18:14:00');
-    const days = (d - ref) / 86400000;
-    const phase = ((days % synodic) + synodic) % synodic;
-    return Math.abs(phase - synodic / 2) < 1;
-}
-function hasConsecutiveDays(arr, n) {
-    const set = [...new Set(arr.filter(Boolean))].sort();
-    let run = 0, prev = null;
-    for (const d of set) {
-        // Используем Math.round для корректной работы с переходами
-        // на летнее/зимнее время (разница может быть 23 или 25 часов)
-        run = (prev && Math.round((new Date(d) - new Date(prev)) / 86400000) === 1) ? run + 1 : 1;
-        if (run >= n) return true;
-        prev = d;
-    }
-    return false;
-}
-function fiveIn30(opens) {
-    if (!opens || opens.length < 5) return false;
-    const s = [...opens].sort((a, b) => a.t - b.t);
-    for (let i = 0; i + 4 < s.length; i++) {
-        const ids = new Set();
-        for (let j = i; j < s.length && s[j].t - s[i].t <= 30 * 60000; j++) ids.add(s[j].id);
-        if (ids.size >= 5) return true;
-    }
-    return false;
-}
-// === ГОРОД: помощники для достижений ===
-const CITY_REQ = [
-    { level: 10, buildings: 0 }, { level: 15, buildings: 15 }, { level: 20, buildings: 20 },
-    { level: 25, buildings: 25 }, { level: 30, buildings: 30 }, { level: 35, buildings: 35 },
-    { level: 40, buildings: 40 }, { level: 45, buildings: 45 }, { level: 50, buildings: 50 },
-    { level: 80, buildings: 80 }
-];
-function cityOpen(x, idx) {
-    const city = x.user.city;
-    if (!city) return false;
-    const req = CITY_REQ[idx];
-    return x.level >= req.level && (city.totalBuildings || 0) >= req.buildings;
-}
-function cityTimerBonus(minutes) {
-    if (minutes < 30) return 10;
-    if (minutes < 60) return 15;
-    if (minutes < 180) return 20;
-    if (minutes < 360) return 30;
-    if (minutes < 480) return 40;
-    if (minutes < 600) return 50;
-    return 60;
-}
-function cityDistrictAll(x) {
-    const city = x.user.city;
-    if (!city) return false;
-    const openIdx = [];
-    for (let i = 0; i < 10; i++) if (cityOpen(x, i)) openIdx.push(i);
-    if (openIdx.length === 0) return false;
-    return openIdx.every(i => ((city.districts[i] || {}).buildings || 0) >= 10);
-}
-
-function xpOf(u) {
-  const achXp = (u.achievements || []).reduce((s, id) => {
-    const a = ACH_BY_ID.get(id);
-    return s + (a ? a.exp : 0);
-  }, 0);
-  return achXp + (u.cityExp || 0);
-}
-function plateData(u, xpOverride) {
-    const xp = xpOverride ?? xpOf(u);
-    const level = levelForXp(xp);
-    return { nick: u.nick, login: u.login, avatar: u.avatar || null, level, rank: rankForLevel(level), xp, prevXp: xpForLevel(level), nextXp: level < 200 ? xpForLevel(level + 1) : xpForLevel(200) };
-}
-function buildCtx() {
-    const notes = db ? allRows('SELECT * FROM notes') : [];
-    const cats = db ? allRows('SELECT * FROM categories') : [];
-    const tasks = db ? allRows('SELECT * FROM tasks') : [];
-    return { notes, cats, tasks, st: currentUser.stats || {}, user: currentUser, xp: xpOf(currentUser), level: levelForXp(xpOf(currentUser)), now: new Date() };
-}
-function runCheck() {
-    if (!currentUser || !db) return { unlocked: [], plate: currentUser ? plateData(currentUser) : null, leveledUp: false };
-    const ctx = buildCtx();
-    const before = ctx.level;
-    const unlocked = [];
-    currentUser.achievements = currentUser.achievements || [];
-    ACH.forEach(a => {
-        if (currentUser.achievements.includes(a.id)) return;
-        let ok = false; try { ok = a.c(ctx); } catch (e) {}
-        if (ok) { currentUser.achievements.push(a.id); unlocked.push({ id: a.id, name: a.name, name_en: a.name_en, desc: a.desc, desc_en: a.desc_en, exp: a.exp, icon: a.icon }); }
-    });
-    if (unlocked.length) saveUserToStore(currentUser);
-    const plate = plateData(currentUser, ctx.xp + unlocked.reduce((s, a) => s + a.exp, 0));
-    return { unlocked, plate, leveledUp: plate.level > before };
-}
-
-function touchStreak(u) {
-    const today = dateStr(new Date());
-    u.streak = u.streak || { last: '', current: 0, max: 0, broken: false };
-    if (u.streak.last === today) return;
-    const yesterday = dateStr(new Date(Date.now() - 86400000));
-    if (u.streak.last === yesterday) u.streak.current += 1;
-    else { if (u.streak.last && u.streak.current >= 1) u.streak.broken = true; u.streak.current = 1; }
-    u.streak.last = today;
-    u.streak.max = Math.max(u.streak.max, u.streak.current);
 }
 
 // === БАЗА ДАННЫХ / DATABASE ===
@@ -620,7 +206,6 @@ const FIN_TABLES = [
     'fin_goals',
     'fin_debts',
     'fin_recurring',
-    'fin_widgets'
 ];
 const FIN_DELETE_ORDER = [
   'fin_transactions',
@@ -628,7 +213,6 @@ const FIN_DELETE_ORDER = [
   'fin_recurring',
   'fin_goals',
   'fin_debts',
-  'fin_widgets',
   'fin_categories',
   'fin_accounts',
   'fin_currencies',
@@ -747,8 +331,8 @@ function finSeedAccounts() {
 
     const stmt = db.prepare(`
         INSERT OR IGNORE INTO fin_accounts
-        (id, name, type, currency, starting_balance_minor, icon, color, archived, sort_order)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, name, type, currency, starting_balance_minor, icon, color, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     list.forEach(row => stmt.run(row));
     stmt.free();
@@ -925,27 +509,6 @@ function finSeedCategories() {
     insLeaf.free();
 }
 
-function finSeedWidgets() {
-    if (allRows('SELECT id FROM fin_widgets').length) return;
-
-    const list = [
-        ['w_total_balance', 'total_balance', 3, 3, 0],
-        ['w_month_income', 'month_income', 2, 2, 1],
-        ['w_month_expense', 'month_expense', 2, 2, 2],
-        ['w_month_diff', 'month_diff', 2, 2, 3],
-        ['w_avg_day_expense', 'avg_day_expense', 2, 2, 4],
-        ['w_last_transactions', 'last_transactions', 3, 3, 5],
-        ['w_accounts_list', 'accounts_list', 3, 3, 6]
-    ];
-
-    const stmt = db.prepare(`
-        INSERT OR IGNORE INTO fin_widgets
-        (id, widget_id, col_span, row_span, order_index, config)
-        VALUES (?, ?, ?, ?, ?, '{}')
-    `);
-    list.forEach(row => stmt.run(row));
-    stmt.free();
-}
 function finCollectLeafDescendants(groupId) {
     const cats = allRows('SELECT id, parent_id, is_group FROM fin_categories');
     const children = new Map();
@@ -1218,19 +781,6 @@ function finCreateTables() {
         )
     `);
 
-    db.run(`
-        CREATE TABLE IF NOT EXISTS fin_widgets (
-            id TEXT PRIMARY KEY,
-            widget_id TEXT NOT NULL,
-            col_span INTEGER NOT NULL DEFAULT 3,
-            row_span INTEGER NOT NULL DEFAULT 2,
-            order_index INTEGER NOT NULL DEFAULT 0,
-            config TEXT NOT NULL DEFAULT '{}',
-            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-        )
-    `);
-
     db.run(`CREATE INDEX IF NOT EXISTS idx_fin_tx_date ON fin_transactions(date)`);
     db.run(`CREATE INDEX IF NOT EXISTS idx_fin_tx_type ON fin_transactions(type)`);
     db.run(`CREATE INDEX IF NOT EXISTS idx_fin_tx_account ON fin_transactions(account_id)`);
@@ -1249,7 +799,6 @@ function finEnsureSeed() {
     finSeedCurrencies();
     finSeedAccounts();
     finSeedCategories();
-    finSeedWidgets();
 }
 
 function finExportFinance() {
@@ -1490,40 +1039,6 @@ function createWindow() {
 
     if (app.isQuitting) return;
 
-    if (currentUser && currentUser.city && currentUser.city.activeTimer) {
-        event.preventDefault();
-        
-        const timer = currentUser.city.activeTimer;
-        const remaining = Math.max(0, timer.endTime - Date.now());
-        const minutes = Math.floor(remaining / 60000);
-        const hours = Math.floor(minutes / 60);
-        const mins = minutes % 60;
-        const timeStr = hours > 0 ? `${hours}ч ${mins}м` : `${mins}м`;
-
-        const { response } = await dialog.showMessageBox(mainWindow, {
-            type: 'warning',
-            buttons: ['Отмена', 'Выйти'],
-            defaultId: 0,
-            title: 'Активная стройка',
-            message: `У вас идёт стройка (осталось ${timeStr}).`,
-            detail: 'Если выйти сейчас, здание не достроится. Выйти?'
-        });
-
-        if (response === 0) {
-            return;
-        }
-
-        // Пользователь выбрал "Выйти"
-        currentUser.city.activeTimer = null;
-        currentUser.stats = currentUser.stats || {};
-        currentUser.stats.timerCancelFirst = true;
-        saveUserToStore(currentUser);
-
-        app.isQuitting = true;
-        app.quit();
-        return;
-    }
-
     event.preventDefault();
     mainWindow.hide();
 });
@@ -1549,24 +1064,6 @@ function createTray() {
             { label: 'Открыть Monolith', click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show(); } },
             { type: 'separator' },
             { label: 'Выход', click: async () => {
-                if (currentUser && currentUser.city && currentUser.city.activeTimer) {
-                    const rem = Math.max(0, currentUser.city.activeTimer.endTime - Date.now());
-                    const mins = Math.floor(rem / 60000);
-                    const timeStr = Math.floor(mins / 60) > 0 ? `${Math.floor(mins / 60)}ч ${mins % 60}м` : `${mins}м`;
-                    const { response } = await dialog.showMessageBox({
-                        type: 'warning',
-                        buttons: ['Отмена', 'Выйти'],
-                        defaultId: 0,
-                        title: 'Активная стройка',
-                        message: `У вас идёт стройка (осталось ${timeStr}).`,
-                        detail: 'Если выйти сейчас, здание не достроится. Выйти?'
-                    });
-                    if (response === 0) return;
-                    currentUser.city.activeTimer = null;
-                    currentUser.stats = currentUser.stats || {};
-                    currentUser.stats.timerCancelFirst = true;
-                    saveUserToStore(currentUser);
-                }
                 app.isQuitting = true;
                 app.quit();
             } }
@@ -1576,113 +1073,49 @@ function createTray() {
     } catch (e) { console.error('[Tray Error]', e); }
 }
 function pruneBackups() {
-  try {
-    if (!fs.existsSync(BACKUP_ROOT)) return;
+    try {
+        if (!fs.existsSync(BACKUP_ROOT)) return;
+        const entries = fs.readdirSync(BACKUP_ROOT, { withFileTypes: true })
+            .filter(d => d.isDirectory())
+            .map(d => {
+                const full = path.join(BACKUP_ROOT, d.name);
+                let mtime = 0;
+                try { mtime = fs.statSync(full).mtimeMs; } catch (_) {}
+                return { full, mtime, name: d.name };
+            })
+            .sort((a, b) => b.mtime - a.mtime);
 
-    const prefix = currentUser ? `${safeFilePart(currentUser.login)}-` : '';
-
-    const entries = fs.readdirSync(BACKUP_ROOT, { withFileTypes: true })
-      .filter(d => d.isDirectory())
-      .filter(d => !prefix || d.name.startsWith(prefix))
-      .map(d => {
-        const full = path.join(BACKUP_ROOT, d.name);
-        let mtime = 0;
-
-        try {
-          mtime = fs.statSync(full).mtimeMs;
-        } catch (_) {}
-
-        return { full, mtime, name: d.name };
-      })
-      .sort((a, b) => b.mtime - a.mtime);
-
-    // Храним последние 10 полных бэкапов пользователя
-    const stale = entries.slice(10);
-
-    for (const item of stale) {
-      try {
-        fs.rmSync(item.full, { recursive: true, force: true });
-      } catch (_) {}
-    }
-  } catch (err) {
-    logCrash(err);
-  }
+        const stale = entries.slice(10);
+        for (const item of stale) {
+            try { fs.rmSync(item.full, { recursive: true, force: true }); } catch (_) {}
+        }
+    } catch (err) { logCrash(err); }
 }
 function createBackup() {
-  if (!db || !currentUser || !DB_PATH || !USERS_DIR) return false;
-
-  try {
-    // Важно для better-sqlite3 + WAL:
-    // перед копированием делаем checkpoint, чтобы данные из -wal попали в основной .db
-    // Обёрнуто в try/catch: если WAL отключён (legacy-база с journal_mode=DELETE),
-    // pragma бросит "cannot change into wal mode", и без защиты бэкап упадёт.
+    if (!db || !DB_PATH) return false;
     try {
-      db.raw.pragma('wal_checkpoint(TRUNCATE)');
-    } catch (walErr) {
-      // Не критично: данные и так в .db, просто -wal может быть непустым.
-      logCrash(new Error(`[Backup] wal_checkpoint failed: ${walErr && walErr.message ? walErr.message : walErr}`));
-    }
+        try { db.raw.pragma('wal_checkpoint(TRUNCATE)'); } catch (walErr) {}
 
-    const ts = new Date().toISOString().replace(/[:.]/g, '-');
-    const loginPart = safeFilePart(currentUser.login);
+        const ts = new Date().toISOString().replace(/[:.]/g, '-');
+        const backupDir = path.join(BACKUP_ROOT, `backup-${ts}`);
+        fs.mkdirSync(backupDir, { recursive: true });
 
-    const backupDir = path.join(BACKUP_ROOT, `${loginPart}-${ts}`);
-    fs.mkdirSync(backupDir, { recursive: true });
+        // 1. База данных
+        fs.copyFileSync(DB_PATH, path.join(backupDir, 'monolith.db'));
 
-    // 1. База данных
-    fs.copyFileSync(DB_PATH, path.join(backupDir, 'monolith.db'));
-
-    // 2. Загруженные изображения/файлы пользователя
-    // Обёрнуто в try/catch: битые симлинки или недоступные файлы в UPLOADS_DIR
-    // не должны прерывать весь бэкап. БД уже скопирована выше — это критическая
-    // часть, а uploads вторичны. Ошибку логируем, чтобы не была "тихой".
-    if (UPLOADS_DIR && fs.existsSync(UPLOADS_DIR)) {
-      try {
-        fs.cpSync(UPLOADS_DIR, path.join(backupDir, 'uploads'), {
-          recursive: true,
-          errorOnExist: false,
-          force: true
-        });
-      } catch (uploadsErr) {
-        logCrash(new Error(`[Backup] uploads copy failed: ${uploadsErr && uploadsErr.message ? uploadsErr.message : uploadsErr}`));
-      }
-    }
-
-    // 3. Профиль пользователя из users.json
-    // Берём актуальную запись из кэша/файла, а не только currentUser в памяти.
-    const usersCache = refreshUsersCache();
-    const storedUser = (usersCache.users || []).find(u => u.login === currentUser.login) || currentUser;
-
-    fs.writeFileSync(
-      path.join(backupDir, 'user.json'),
-      JSON.stringify(storedUser, null, 2),
-      'utf8'
-    );
-
-    // 4. Метаданные бэкапа
-    fs.writeFileSync(
-      path.join(backupDir, 'meta.json'),
-      JSON.stringify({
-        app: 'Monolith',
-        kind: 'full-user-backup',
-        version: 1,
-        login: currentUser.login,
-        createdAt: new Date().toISOString(),
-        includes: {
-          database: true,
-          uploads: true,
-          profile: true
+        // 2. Загруженные изображения
+        if (UPLOADS_DIR && fs.existsSync(UPLOADS_DIR)) {
+            try {
+                fs.cpSync(UPLOADS_DIR, path.join(backupDir, 'uploads'), { recursive: true, force: true });
+            } catch (uploadsErr) { logCrash(uploadsErr); }
         }
-      }, null, 2),
-      'utf8'
-    );
 
-    pruneBackups();
-    return true;
-  } catch (err) {
-    logCrash(err);
-    return false;
-  }
+        pruneBackups();
+        return true;
+    } catch (err) {
+        logCrash(err);
+        return false;
+    }
 }
 
 function startBackupSystem() {
@@ -1801,32 +1234,9 @@ function setupIPC() {
     });
     ipcMain.handle('register-user', async (e, { login, nick, password }) => {
         return { ok: false, error: 'removed' }; // MONOLITH 2.0: удалено
-        const store = refreshUsersCache();
-        if (!/^[a-z0-9_\-]{3,20}$/i.test(login)) return { ok: false, error: 'login' };
-        if (store.users.some(u => u.login === login)) return { ok: false, error: 'exists' };
-        const salt = crypto.randomBytes(16).toString('hex');
-        const u = { login, nick: nick || login, salt, passHash: hashSecret(password, salt), pinHash: null, pinSalt: null, avatar: null, achievements: [], stats: {}, streak: { last: '', current: 0, max: 0, broken: false }, createdAt: new Date().toISOString() };
-        saveUserToStore(u);
-        return doLogin(u);
     });
     ipcMain.handle('login-user', async (e, { login, secret }) => {
         return { ok: false, error: 'removed' }; // MONOLITH 2.0: удалено
-        const store = refreshUsersCache();
-        const u = store.users.find(x => x.login === login);
-        if (!u) return { ok: false, error: 'notfound' };
-        const att = loginAttempts[login] || (loginAttempts[login] = { count: 0, lockedUntil: 0 });
-        if (Date.now() < att.lockedUntil) return { ok: false, locked: Math.ceil((att.lockedUntil - Date.now()) / 1000) };
-        const asPass = hashSecret(secret, u.salt) === u.passHash;
-        const asPin = u.pinHash && u.pinSalt && hashSecret(secret, u.pinSalt) === u.pinHash;
-        if (!asPass && !asPin) {
-            att.count++;
-            if (att.count >= 3) { att.lockedUntil = Date.now() + 60000; att.count = 0; saveLoginAttempts(); return { ok: false, locked: 60 }; }
-            saveLoginAttempts();
-            return { ok: false, error: 'wrong', attemptsLeft: 3 - att.count };
-        }
-        att.count = 0;
-        saveLoginAttempts();
-        return doLogin(u);
     });
     ipcMain.handle('set-autostart', (e, on) => {
         try {
@@ -1842,80 +1252,7 @@ function setupIPC() {
     ipcMain.handle('get-autostart', () => {
         try { return { on: app.getLoginItemSettings({ name: 'Monolith' }).openAtLogin }; } catch (err) { return { on: false }; }
     });
-        ipcMain.handle('redeem-promo', async (e, code) => {
-        return { ok: false, message: 'Промокоды отключены' }; // MONOLITH 2.0: удалено
-        const raw = String(code || '').trim();
-        const c = raw.toUpperCase();
-        if (!c) return { ok: false, message: 'Введите промокод' };
-                // === РАЗОВАЯ АКЦИЯ: день рождения Monolith ===
-        if (raw.toLowerCase() === 'monolithbirthday') {
-            if (!currentUser) return { ok: false, message: 'Сначала войдите в аккаунт' };
-            currentUser.stats = currentUser.stats || {};
-            if (currentUser.stats.birthdayPromoUsed) {
-                return { ok: false, message: 'Этот промокод уже был активирован 🎂' };
-            }
-            const promoIds = [
-                'birthday_note0', 'notes_50', 'notes_100', 'notes_250',
-                'notes_with_links', 'rich_format_advanced', 'color_set', 'icon_set',
-                'ten_words', 'journal_7', 'list_master', 'night_owl',
-                'night_owl_bonus', 'morning_person', 'friday_13', 'moon_phase',
-                'midnight_mission', 'insomnia', 'matrix', 'yoga'
-            ];
-            currentUser.achievements = currentUser.achievements || [];
-            const newlyUnlocked = [];
-            promoIds.forEach(id => {
-                if (!currentUser.achievements.includes(id)) {
-                    currentUser.achievements.push(id);
-                    const a = ACH.find(x => x.id === id);
-                    if (a) newlyUnlocked.push({ id: a.id, name: a.name, exp: a.exp, icon: a.icon });
-                }
-            });
-            currentUser.stats.birthdayPromoUsed = true;
-            saveUserToStore(currentUser);
-            const plate = plateData(currentUser);
-            return {
-                ok: true,
-                message: `Промокод принят: +${newlyUnlocked.length} достижений! 🎂`,
-                unlocked: newlyUnlocked,
-                plate
-            };
-        }
-                               // === ПРОМОКОД: ХРАНИТЕЛЬ ПОРОГА (Только серия дней) ===
-        if (raw.toUpperCase() === 'ХРАНИТЕЛЬ' || raw.toUpperCase() === 'THRESHOLD') {
-            if (!currentUser) return { ok: false, message: 'Сначала войдите в аккаунт' };
-            currentUser.achievements = currentUser.achievements || [];
-            const newlyUnlocked = [];
-            
-            // Массив ID только достижений "Хранитель порога"
-            const thresholdIds = ['streak_100', 'streak_150', 'streak_300', 'streak_365'];
-            
-            thresholdIds.forEach(id => {
-                if (!currentUser.achievements.includes(id)) {
-                    const a = ACH.find(ach => ach.id === id);
-                    if (a) {
-                        currentUser.achievements.push(a.id);
-                        newlyUnlocked.push({ 
-                            id: a.id, name: a.name, name_en: a.name_en, 
-                            desc: a.desc, desc_en: a.desc_en, exp: a.exp, icon: a.icon 
-                        });
-                    }
-                }
-            });
-            
-            const res = runCheck(); // runCheck() сам вызовет saveUserToStore при изменениях
-            
-            return {
-                ok: true,
-                message: `Промокод принят: серия "Хранитель порога" разблокирована! 🔥 (+${newlyUnlocked.length})`,
-                unlocked: newlyUnlocked,
-                ...res
-            };
-        }
-    
-        const TEST_CODES = { 'TEST1': 'тестовая награда 1', 'MONOLITH': 'секретный тестовый код' };
-        if (TEST_CODES[c]) return { ok: true, message: `Промокод принят: ${TEST_CODES[c]} ✅` };
-        return { ok: false, message: 'Неизвестный промокод ❌' };
-    });
+
             // --- ДОСКИ (Miro) ---
     ipcMain.handle('get-boards', async () => {
         if (!db) return [];
@@ -2062,371 +1399,13 @@ throw err;
   try { notifiedTasks.clear(); } catch (_) {}
   return { ok: true };
 });
-    async function doLogin(u) {
-        try {
-            // Закрываем предыдущую сессию, если была (защита от утечки хендла SQLite)
-            if (db) { try { db.close(); } catch (_) {} db = null; }
-            dbReady = null;
-
-            setUserPaths(u.login);
-
-        // Инициализируем БД до назначения currentUser.
-        // Если тут ошибка — пользователь не считается залогиненным.
-        initDatabase();
-
-        currentUser = u;
-        dbReady = Promise.resolve();
-
-        touchStreak(u);
-
-        // Миграция: добавляем город для старых пользователей
-        if (!u.city) {
-            u.city = {
-                isUnlocked: false,
-                buildings: [],
-                districts: [
-                    { id: 0, buildings: 0, level: 0 },
-                    { id: 1, buildings: 0, level: 0 },
-                    { id: 2, buildings: 0, level: 0 },
-                    { id: 3, buildings: 0, level: 0 },
-                    { id: 4, buildings: 0, level: 0 },
-                    { id: 5, buildings: 0, level: 0 },
-                    { id: 6, buildings: 0, level: 0 },
-                    { id: 7, buildings: 0, level: 0 },
-                    { id: 8, buildings: 0, level: 0 },
-                    { id: 9, buildings: 0, level: 0 }
-                ],
-                activeTimer: null,
-                nextDistrictIndex: 0,
-                totalBuildings: 0,
-                cityExp: 0,
-                lastHourlyExpTime: 0
-            };
-            saveUserToStore(u);
-        }
-
-        if (!u.cityExp) u.cityExp = 0;
-
-        // Если приложение закрылось аварийно — таймер сбрасывается (честная игра)
-        if (u.city && u.city.activeTimer) {
-            u.city.activeTimer = null;
-            u.stats = u.stats || {};
-            u.stats.timerCancelFirst = true;
-            saveUserToStore(u);
-        }
-
-        // Скрытые достижения по времени входа
-        const now = new Date();
-        u.stats = u.stats || {};
-
-        const h = now.getHours();
-
-        if (h === 23 && now.getMinutes() === 59 && now.getSeconds() === 59) {
-            u.stats.matrix = true;
-        }
-
-        if (h >= 2 && h < 4) {
-            const today = dateStr(now);
-            if (u.stats.lastNightLogin !== today) {
-                u.stats.nightLogins = (u.stats.nightLogins || 0) + 1;
-                u.stats.lastNightLogin = today;
-            }
-        } else {
-            u.stats.nightLogins = 0;
-        }
-
-        saveUserToStore(u);
-
-        return {
-            ok: true,
-            ...runCheck()
-        };
-    } catch (err) {
-        logCrash(err);
-
-        // Откатываем состояние, если БД не поднялась
-        try {
-            if (db) db.close();
-        } catch (_) {}
-
-        db = null;
-        currentUser = null;
-        dbReady = null;
-
-        return {
-            ok: false,
-            error: 'db_init_failed',
-            message: 'Не удалось открыть базу данных пользователя'
-        };
-    }
-}
-    // === MONOLITH 2.0: автовход без пароля ===
-    // Первый существующий профиль (users.json -> папки users/*), иначе новый 'local'.
-    // Данные не удаляются: используется та же папка users/<login>.
-    ipcMain.handle('auto-login', async () => {
-        const users = refreshUsersCache().users || [];
-        let login = null;
-        for (const u of users) {
-            const l = String(u.login || '');
-            if (l && fs.existsSync(path.join(DATA_DIR, 'users', l))) { login = l; break; }
-        }
-        if (!login) {
-            try {
-                const dirs = fs.readdirSync(path.join(DATA_DIR, 'users'), { withFileTypes: true })
-                    .filter(d => d.isDirectory()).map(d => d.name).sort();
-                if (dirs.length) login = dirs[0];
-            } catch (e) {}
-        }
-        if (!login) login = 'local';
-        const u = users.find(x => x.login === login)
-            || { login, nick: 'Пользователь', createdAt: new Date().toISOString() };
-        return doLogin(u);
-    });
-    ipcMain.handle('get-profile', async () => {
-        return null; // MONOLITH 2.0: удалено
-        if (!currentUser) return null;
-        const levels = [];
-        for (let l = 1; l <= 200; l++) levels.push({ level: l, xp: xpForLevel(l), rank: rankForLevel(l) });
-        return {
-            plate: plateData(currentUser),
-            unlocked: currentUser.achievements || [],
-            streak: currentUser.streak || {},
-            catalog: (() => {
-                const ctx = buildCtx();
-                return ACH.map(a => {
-                    let progress = null;
-                    const pf = ACH_PROGRESS[a.id];
-                    if (pf) { try { const r = pf(ctx); progress = { cur: Math.min(r[0], r[1]), target: r[1] }; } catch (e) {} }
-                    return { id: a.id, name: a.name, name_en: a.name_en, desc: a.desc, desc_en: a.desc_en, exp: a.exp, icon: a.icon, progress };
-                });
-            })(),
-            levels
-        };    });
-    ipcMain.handle('change-password', async (e, { current, next }) => {
-        return { ok: false, error: 'removed' }; // MONOLITH 2.0: удалено
-        if (!currentUser) return { ok: false };
-        if (hashSecret(current, currentUser.salt) !== currentUser.passHash) return { ok: false, error: 'wrong' };
-        currentUser.salt = crypto.randomBytes(16).toString('hex');
-        currentUser.passHash = hashSecret(next, currentUser.salt);
-        saveUserToStore(currentUser);
-        return { ok: true };
-    });
-    ipcMain.handle('set-pin', async (e, { pin }) => {
-        return { ok: false, error: 'removed' }; // MONOLITH 2.0: удалено
-        if (!currentUser) return { ok: false };
-        if (!pin) { currentUser.pinHash = null; currentUser.pinSalt = null; }
-        else { currentUser.pinSalt = crypto.randomBytes(16).toString('hex'); currentUser.pinHash = hashSecret(pin, currentUser.pinSalt); }
-        saveUserToStore(currentUser);
-        return { ok: true };
-    });
-    ipcMain.handle('set-avatar', async () => {
-        return null; // MONOLITH 2.0: удалено
-if (!currentUser) return null;
-const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'], filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp'] }] });
-if (result.canceled || result.filePaths.length === 0) return null;
-const p = result.filePaths[0];
-const rawExt = path.extname(p).slice(1).toLowerCase();
-const ALLOWED_AVATAR = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
-if (!ALLOWED_AVATAR.includes(rawExt)) return null;
-// Лимит размера: аватар живёт в общем users.json, который перезаписывается на
-// каждое XP-событие (track -> saveUserToStore). Без кэпа большой файл раздувает
-// users.json и делает каждое сохранение тяжёлым (DoS самим собой).
-let stat;
-try { stat = fs.statSync(p); } catch (e) { return null; }
-if (!stat || stat.size > 2 * 1024 * 1024) return null; // 2 MB до base64
-// Унифицируем: и .jpg, и .jpeg должны давать MIME-подтип 'jpeg' (RFC 2046).
-// Иначе avatar с .jpeg получил бы 'data:image/jpeg', а с .jpg — тоже 'jpeg',
-// но непоследовательно (через отдельную ветку if). Делаем явно и одинаково.
-const mime = rawExt === 'jpg' || rawExt === 'jpeg' ? 'jpeg' : rawExt;
-currentUser.avatar = `data:image/${mime};base64,${fs.readFileSync(p).toString('base64')}`;
-currentUser.stats = currentUser.stats || {}; currentUser.stats.avatarChanged = true;
-saveUserToStore(currentUser);
-return runCheck();
-});
-    ipcMain.handle('track', async (e, event, payload) => {
-        return {}; // MONOLITH 2.0: удалено
-        if (!currentUser) return null;
-        await dbReady;
-        const st = currentUser.stats || (currentUser.stats = {});
-        switch (event) {
-            case 'format_used': st.formats = st.formats || {}; st.formats[payload] = true; break;
-            case 'search_hit': st.searchHit = true; break;
-            case 'folder_opened':
-                st.folderOpens = (st.folderOpens || []).filter(x => Date.now() - x.t < 30 * 60000);
-                st.folderOpens.push({ id: payload, t: Date.now() });
-                break;
-            case 'drag_drop_foto': st.dragDropFoto = true; break;
-            case 'rename_folder': st.renameFolder = true; break;
-            case 'export_clicked': st.backupHappened = true; break;
-            case 'empty_folder': st.emptyFolder = true; break;
-            case 'screenshot_inserted': st.screenshotInserted = true; break;
-            case 'overdue_hero': st.overdueHero = true; break;
-            case 'theme_switch': st.themeLog = ((st.themeLog || []).slice(-9)); st.themeLog.push({ dark: !!payload, t: Date.now() }); break;
-            case 'logo_alive': st.logoAlive = true; break;
-            case 'yoga_done': st.yogaDone = true; break;
-
-            // --- Доска (Miro) ---
-            case 'board_created':
-            case 'board_item':
-            case 'board_sticky':
-            case 'board_image':
-            case 'board_draw':
-            case 'board_arrow':
-            case 'board_erase':
-            case 'board_erase_part':
-            case 'board_layer':
-            case 'board_50':
-            case 'board_clean_slate':
-            case 'board_connector':
-            case 'board_frame':
-                st[event] = (st[event] || 0) + 1;
-                break;
-            case 'board_day': {
-                const today = dateStr(new Date());
-                if (st.lastBoardDay === today) break; // уже засчитано за сегодня
-                const yesterday = dateStr(new Date(Date.now() - 86400000));
-                if (st.lastBoardDay === yesterday) st.board_day_streak = (st.board_day_streak || 0) + 1;
-                else st.board_day_streak = 1;
-                st.lastBoardDay = today;
-                break;
-            }
-        }
-        saveUserToStore(currentUser);
-        return runCheck();
-    });
-        // === ГОРОД ===
-    ipcMain.handle('get-city', async () => {
-        return null; // MONOLITH 2.0: удалено
-        if (!currentUser || !currentUser.city) return null;
-        return {
-            ...currentUser.city,
-            isUnlocked: levelForXp(xpOf(currentUser)) >= 10,
-            cityExp: currentUser.cityExp || 0
-        };
-    });
     
-    ipcMain.handle('save-city', async (e, cityData) => {
-        return { ok: true }; // MONOLITH 2.0: удалено
-        if (!currentUser) return { ok: false };
-        currentUser.city = cityData;
-        currentUser.cityExp = cityData.cityExp || 0;
-        saveUserToStore(currentUser);
-        return { ok: true, ...runCheck() };
-    });
-    
-    ipcMain.handle('start-city-timer', async (e, { minutes, districtId, focusTask }) => {
-        return { ok: false, error: 'removed' }; // MONOLITH 2.0: удалено
-        if (!currentUser || !currentUser.city) return { ok: false };
-        
-        // Создаём точку восстановления перед началом стройки
-        createBackup();
-        
-        currentUser.city.activeTimer = {
-            districtId,
-            focusTask: focusTask || '',
-            startTime: Date.now(),
-            duration: minutes * 60 * 1000,
-            endTime: Date.now() + minutes * 60 * 1000
-        };
-        saveUserToStore(currentUser);
-        return { ok: true };
-    });
-    
-    ipcMain.handle('cancel-city-timer', async () => {
-        return { ok: true }; // MONOLITH 2.0: удалено
-        if (!currentUser || !currentUser.city) return { ok: false };
-
-        const wasActive = !!currentUser.city.activeTimer;
-        currentUser.city.activeTimer = null;
-
-        if (wasActive) {
-            currentUser.city.abandoned = (currentUser.city.abandoned || 0) + 1;
-        }
-
-        if (wasActive) {
-            currentUser.stats = currentUser.stats || {};
-
-            if (!currentUser.stats.timerCancelFirst) {
-                currentUser.stats.timerCancelFirst = true;
-                saveUserToStore(currentUser);
-                return { ok: true, ...runCheck() };
-            }
-        }
-
-        saveUserToStore(currentUser);
-        return { ok: true };
-    });
-    
-    ipcMain.handle('complete-city-timer', async (e, { size }) => {
-        return { ok: false, error: 'removed' }; // MONOLITH 2.0: удалено
-        if (!currentUser || !currentUser.city || !currentUser.city.activeTimer) return { ok: false };
-
-        const timer = currentUser.city.activeTimer;
-        const now = Date.now();
-
-        // Античит: нельзя завершить раньше, чем через duration - 2 минуты
-        const GRACE_MS = 120 * 1000;
-        if (typeof timer.endTime !== 'number' || now < timer.endTime - GRACE_MS) {
-            return { ok: false, error: 'too_early' };
-        }
-
-        // Защита от повторного завершения: обнуляем таймер ДО записи результата
-        const districtId = timer.districtId;
-        const timerDuration = timer.duration || 0;
-        currentUser.city.activeTimer = null;
-
-        const district = currentUser.city.districts.find(d => d.id === districtId);
-        if (!district) return { ok: false };
-
-        // Добавляем здание
-        currentUser.city.totalBuildings++;
-        district.buildings++;
-        currentUser.city.buildings.push({
-            districtId,
-            size,
-            completedAt: now
-        });
-
-        // Бонус XP за завершённый таймер
-        const timerMinutes = Math.round(timerDuration / 60000);
-        const bonus = cityTimerBonus(timerMinutes);
-        currentUser.cityExp = (currentUser.cityExp || 0) + bonus;
-
-        const openDistricts = currentUser.city.districts.filter(d => isDistrictOpen(d.id, levelForXp(xpOf(currentUser)), currentUser.city.totalBuildings));
-        if (openDistricts.length > 0) {
-            currentUser.city.nextDistrictIndex = (currentUser.city.nextDistrictIndex + 1) % openDistricts.length;
-        }
-
-        saveUserToStore(currentUser);
-        return { ok: true, bonus, ...runCheck() };
-    });
-    
-    function isDistrictOpen(districtId, level, totalBuildings) {
-        const requirements = [
-            { level: 10, buildings: 0 },   // 0: Жилой
-            { level: 15, buildings: 15 },  // 1: Коммерческий
-            { level: 20, buildings: 20 },  // 2: Промышленный
-            { level: 25, buildings: 25 },  // 3: Научный
-            { level: 30, buildings: 30 },  // 4: Деловой
-            { level: 35, buildings: 35 },  // 5: Развлекательный
-            { level: 40, buildings: 40 },  // 6: Порт
-            { level: 45, buildings: 45 },  // 7: Аэропорт
-            { level: 50, buildings: 50 },  // 8: Заповедник
-            { level: 80, buildings: 80 }   // 9: Дипломатический
-        ];
-        const req = requirements[districtId];
-        return level >= req.level && totalBuildings >= req.buildings;
-    }
-
-    // ============================================================
-    // FINANCE IPC
-    // ============================================================
     // ============================================================
     // FINANCE PHASE 4: CHARTS + SPECIAL ENTITIES
     // ============================================================
 
     ipcMain.handle('finance-get-chart-data', async () => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
         finEnsureSeed();
 
@@ -2617,7 +1596,7 @@ typeSums.forEach(r => {
         };
     });
     ipcMain.handle('finance-get-forecast', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
         finEnsureSeed();
 
@@ -2753,7 +1732,7 @@ typeSums.forEach(r => {
         };
     });
     ipcMain.handle('finance-get-special', async () => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
         finEnsureSeed();
 
@@ -2788,7 +1767,7 @@ typeSums.forEach(r => {
 
     // ---------- ЦЕЛИ ----------
     ipcMain.handle('finance-create-goal', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const p = payload || {};
@@ -2818,7 +1797,7 @@ typeSums.forEach(r => {
     });
 
     ipcMain.handle('finance-update-goal', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const p = payload || {};
@@ -2853,7 +1832,7 @@ typeSums.forEach(r => {
     });
 
     ipcMain.handle('finance-delete-goal', async (event, id) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const goalId = String(id || '');
@@ -2864,7 +1843,7 @@ typeSums.forEach(r => {
 
     // ---------- ДОЛГИ ----------
     ipcMain.handle('finance-create-debt', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const p = payload || {};
@@ -2896,7 +1875,7 @@ typeSums.forEach(r => {
     });
 
     ipcMain.handle('finance-update-debt', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const p = payload || {};
@@ -2933,7 +1912,7 @@ typeSums.forEach(r => {
     });
 
     ipcMain.handle('finance-delete-debt', async (event, id) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const debtId = String(id || '');
@@ -2944,7 +1923,7 @@ typeSums.forEach(r => {
 
     // ---------- РЕГУЛЯРНЫЕ ПЛАТЕЖИ ----------
     ipcMain.handle('finance-create-recurring', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const p = payload || {};
@@ -2970,9 +1949,11 @@ typeSums.forEach(r => {
         const curErr = finCheckCurrencyRate(acc.currency);
         if (curErr) return { ok: false, error: curErr };
 
-        const cat = allRows('SELECT * FROM fin_categories WHERE id = ?', [categoryId])[0];
-        if (!cat || cat.archived || cat.is_group) return { ok: false, error: 'category' };
-        if (cat.kind !== type) return { ok: false, error: 'category_kind' };
+        if (categoryId) {
+            const cat = allRows('SELECT * FROM fin_categories WHERE id = ?', [categoryId])[0];
+            if (!cat || cat.archived || cat.is_group) return { ok: false, error: 'category' };
+            if (cat.kind !== type) return { ok: false, error: 'category_kind' };
+        }
 
         if (periodType === 'monthly') {
             if (dayOfMonth == null || !Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) return { ok: false, error: 'day' };
@@ -2992,7 +1973,7 @@ typeSums.forEach(r => {
     });
 
     ipcMain.handle('finance-update-recurring', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const p = payload || {};
@@ -3022,9 +2003,11 @@ typeSums.forEach(r => {
         const curErr = finCheckCurrencyRate(acc.currency);
         if (curErr) return { ok: false, error: curErr };
 
-        const cat = allRows('SELECT * FROM fin_categories WHERE id = ?', [categoryId])[0];
-        if (!cat || cat.archived || cat.is_group) return { ok: false, error: 'category' };
-        if (cat.kind !== type) return { ok: false, error: 'category_kind' };
+        if (categoryId) {
+            const cat = allRows('SELECT * FROM fin_categories WHERE id = ?', [categoryId])[0];
+            if (!cat || cat.archived || cat.is_group) return { ok: false, error: 'category' };
+            if (cat.kind !== type) return { ok: false, error: 'category_kind' };
+        }
 
         if (periodType === 'monthly') {
             if (dayOfMonth == null || !Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) return { ok: false, error: 'day' };
@@ -3045,7 +2028,7 @@ typeSums.forEach(r => {
     });
 
     ipcMain.handle('finance-delete-recurring', async (event, id) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const recId = String(id || '');
@@ -3054,7 +2037,7 @@ typeSums.forEach(r => {
         return { ok: true };
     });
     ipcMain.handle('finance-get-bootstrap', async () => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
         finEnsureSeed();
 
@@ -3089,15 +2072,12 @@ typeSums.forEach(r => {
             ORDER BY is_group DESC, sort_order, name
         `);
 
-        const widgets = allRows(`
-            SELECT * FROM fin_widgets ORDER BY order_index, created_at
-        `);
 
-        return { ok: true, settings, currencies, accounts, categories, widgets };
+        return { ok: true, settings, currencies, accounts, categories };
     });
 
     ipcMain.handle('finance-get-overview', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
         finEnsureSeed();
 
@@ -3223,7 +2203,7 @@ typeSums.forEach(r => {
         };
     });
     ipcMain.handle('finance-list-transactions', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const p = payload || {};
@@ -3393,7 +2373,7 @@ const orderSql = sortBy === 'amount'
         };
     });
     ipcMain.handle('finance-set-base-currency', async (event, code) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const c = String(code || '').toUpperCase();
@@ -3437,7 +2417,7 @@ const orderSql = sortBy === 'amount'
     });
 
     ipcMain.handle('finance-set-currency-rate', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const code = String((payload && payload.code) || '').toUpperCase();
@@ -3463,7 +2443,7 @@ const orderSql = sortBy === 'amount'
     });
 
     ipcMain.handle('finance-create-account', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const name = String((payload && payload.name) || '').trim();
@@ -3498,7 +2478,7 @@ const orderSql = sortBy === 'amount'
     });
 
     ipcMain.handle('finance-update-account', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const id = String((payload && payload.id) || '');
@@ -3545,7 +2525,7 @@ const orderSql = sortBy === 'amount'
     });
 
     ipcMain.handle('finance-delete-account', async (event, id) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const accId = String(id || '');
@@ -3570,7 +2550,7 @@ const orderSql = sortBy === 'amount'
     });
     // ---------- КАТЕГОРИИ ----------
     ipcMain.handle('finance-create-category', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const name = String((payload && payload.name) || '').trim().slice(0, 80);
@@ -3585,10 +2565,11 @@ const orderSql = sortBy === 'amount'
         let parentId = null;
         if (!isGroup) {
             parentId = payload && payload.parent_id ? String(payload.parent_id) : null;
-            if (!parentId) return { ok: false, error: 'parent_required' };
-            const parent = allRows('SELECT * FROM fin_categories WHERE id = ?', [parentId])[0];
-            if (!parent || parent.archived || !parent.is_group) return { ok: false, error: 'parent' };
-            if (parent.kind !== kind) return { ok: false, error: 'parent_kind' };
+            if (parentId) {
+                const parent = allRows('SELECT * FROM fin_categories WHERE id = ?', [parentId])[0];
+                if (!parent || parent.archived || !parent.is_group) return { ok: false, error: 'parent' };
+                if (parent.kind !== kind) return { ok: false, error: 'parent_kind' };
+            }
         }
 
         const maxSort = allRows('SELECT COALESCE(MAX(sort_order), 0) AS m FROM fin_categories')[0].m || 0;
@@ -3605,7 +2586,7 @@ const orderSql = sortBy === 'amount'
     });
 
     ipcMain.handle('finance-update-category', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const id = String((payload && payload.id) || '');
@@ -3650,7 +2631,7 @@ const orderSql = sortBy === 'amount'
     });
 
     ipcMain.handle('finance-delete-category', async (event, id) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const catId = String(id || '');
@@ -3675,7 +2656,7 @@ const orderSql = sortBy === 'amount'
     });
         // ---------- БЮДЖЕТЫ ----------
     ipcMain.handle('finance-list-budgets', async (event, payload) => {
-    if (!db || !currentUser) return { ok: false, error: 'no_db' };
+    if (!db) return { ok: false, error: 'no_db' };
     await dbReady;
     finEnsureSeed();
 
@@ -3805,7 +2786,7 @@ const orderSql = sortBy === 'amount'
     };
 });
     ipcMain.handle('finance-copy-budget', async (event, id) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const budgetId = String(id || '');
@@ -3840,7 +2821,7 @@ const orderSql = sortBy === 'amount'
         };
     });
     ipcMain.handle('finance-build-report', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
         finEnsureSeed();
 
@@ -3972,7 +2953,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
     });
 
     ipcMain.handle('finance-save-report-html', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         const html = String((payload && payload.html) || '');
         if (!html) return { ok: false, error: 'empty' };
         const safe = String((payload && payload.name) || 'monolith-report').replace(/[\\/:*?"<>|]/g, '_');
@@ -3986,7 +2967,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
     });
 
     ipcMain.handle('finance-export-report-pdf', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         const html = String((payload && payload.html) || '');
         if (!html) return { ok: false, error: 'empty' };
 
@@ -4015,7 +2996,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
         }
     });
     ipcMain.handle('finance-export-csv', async () => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const result = await dialog.showSaveDialog(mainWindow, {
@@ -4107,7 +3088,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
         }
     });
     ipcMain.handle('finance-create-budget', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const p = payload || {};
@@ -4143,7 +3124,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
     });
 
     ipcMain.handle('finance-update-budget', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const p = payload || {};
@@ -4165,7 +3146,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
     });
 
     ipcMain.handle('finance-delete-budget', async (event, id) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const budgetId = String(id || '');
@@ -4177,7 +3158,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
         return { ok: true };
     });
     ipcMain.handle('finance-create-transaction', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const type = String((payload && payload.type) || '');
@@ -4230,7 +3211,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
     });
 
     ipcMain.handle('finance-update-transaction', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const id = String((payload && payload.id) || '');
@@ -4288,7 +3269,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
     });
 
     ipcMain.handle('finance-delete-transaction', async (event, id) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
 
         const txId = String(id || '');
@@ -4297,86 +3278,8 @@ td.r,th.r{text-align:right;white-space:nowrap}
         return { ok: true };
     });
 
-    ipcMain.handle('finance-add-widget', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
-        await dbReady;
-
-        const widgetId = String((payload && payload.widget_id) || '');
-        const colSpan = Math.min(6, Math.max(1, parseInt(payload && payload.col_span, 10) || 3));
-        const rowSpan = Math.min(12, Math.max(1, parseInt(payload && payload.row_span, 10) || 3));
-        if (!widgetId) return { ok: false, error: 'widget_id' };
-
-        const maxOrder = allRows('SELECT COALESCE(MAX(order_index), -1) AS m FROM fin_widgets')[0].m;
-        const id = finUid('w');
-
-        db.run(`
-            INSERT INTO fin_widgets (id, widget_id, col_span, row_span, order_index, config)
-            VALUES (?, ?, ?, ?, ?, '{}')
-        `, [id, widgetId, colSpan, rowSpan, maxOrder + 1]);
-
-        persist();
-        return { ok: true, id };
-    });
-
-    ipcMain.handle('finance-update-widget', async (event, payload) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
-        await dbReady;
-
-        const id = String((payload && payload.id) || '');
-        const exists = allRows('SELECT id FROM fin_widgets WHERE id = ?', [id])[0];
-        if (!exists) return { ok: false, error: 'widget' };
-
-        const colSpan = payload.col_span != null ? Math.min(6, Math.max(1, parseInt(payload.col_span, 10) || 3)) : null;
-        const rowSpan = payload.row_span != null ? Math.min(12, Math.max(1, parseInt(payload.row_span, 10) || 3)) : null;
-        const orderIndex = payload.order_index != null ? parseInt(payload.order_index, 10) : null;
-
-        if (colSpan != null) db.run('UPDATE fin_widgets SET col_span = ?, updated_at = datetime(\'now\',\'localtime\') WHERE id = ?', [colSpan, id]);
-        if (rowSpan != null) db.run('UPDATE fin_widgets SET row_span = ?, updated_at = datetime(\'now\',\'localtime\') WHERE id = ?', [rowSpan, id]);
-        if (orderIndex != null) db.run('UPDATE fin_widgets SET order_index = ?, updated_at = datetime(\'now\',\'localtime\') WHERE id = ?', [orderIndex, id]);
-
-        persist();
-        return { ok: true };
-    });
-
-    ipcMain.handle('finance-remove-widget', async (event, id) => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
-        await dbReady;
-
-        db.run('DELETE FROM fin_widgets WHERE id = ?', [String(id || '')]);
-        persist();
-        return { ok: true };
-    });
-
-    ipcMain.handle('finance-reorder-widgets', async (event, ids) => {
-if (!db || !currentUser) return { ok: false, error: 'no_db' };
-await dbReady;
-if (!Array.isArray(ids)) return { ok: false, error: 'ids' };
-
-try {
-db.transaction(() => {
-const stmt = db.prepare(`
-UPDATE fin_widgets
-SET order_index = ?, updated_at = datetime('now','localtime')
-WHERE id = ?
-`);
-
-try {
-ids.forEach((id, index) => stmt.run([index, String(id)]));
-} finally {
-stmt.free();
-}
-});
-
-persist();
-return { ok: true };
-} catch (err) {
-console.error('[Finance Reorder Widgets Error]', err);
-return { ok: false, error: 'reorder' };
-}
-});
-
     ipcMain.handle('finance-demo-fill', async () => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
         finEnsureSeed();
 
@@ -4460,7 +3363,7 @@ return { ok: false, error: 'demo_fill' };
 });
 
     ipcMain.handle('finance-demo-clear', async () => {
-        if (!db || !currentUser) return { ok: false, error: 'no_db' };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
         // MONOLITH 2.0 FIX: удаляем ТОЛЬКО демо-транзакции (маркер в комментарии).
         // Раньше очищались все 5 таблиц целиком — реальные данные уничтожались.
@@ -5114,23 +4017,11 @@ ipcMain.handle('read-image-base64', async (event, urlOrPath) => {
     });
   }
 
-  const profile = currentUser ? {
-    login: currentUser.login,
-    nick: currentUser.nick,
-    avatar: currentUser.avatar,
-    achievements: currentUser.achievements || [],
-    stats: currentUser.stats || {},
-    streak: currentUser.streak || {},
-    city: currentUser.city || null,
-    cityExp: currentUser.cityExp || 0,
-    createdAt: currentUser.createdAt
-  } : null;
 
   const payload = {
     app: 'Monolith',
     version: 3,
     exportedAt: new Date().toISOString(),
-    profile,
     weather: (() => { try { return JSON.parse(fs.readFileSync(WEATHER_FILE, 'utf8')); } catch (e) { return null; } })(),
     categories: allRows('SELECT * FROM categories'),
     notes: allRows('SELECT * FROM notes'),
@@ -5551,7 +4442,16 @@ app.on('second-instance', () => {
 app.whenReady().then(() => {
     app.setAppUserModelId('Monolith');
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-    refreshUsersCache();
+    
+    // Инициализируем пути и базу данных при запуске
+    setAppPaths();
+    try {
+        initDatabase();
+        console.log('✅ База данных успешно инициализирована при старте');
+    } catch (e) {
+        console.error('❌ Ошибка инициализации БД при старте:', e);
+    }
+
     setupIPC();
     createWindow();
     if (process.argv.includes('--hidden')) mainWindow.hide();
@@ -5559,11 +4459,11 @@ app.whenReady().then(() => {
     registerShortcuts();
     startBackupSystem();
     startReminderSystem();
+    
     app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) createWindow();
         else mainWindow.show();
     });
-
 });
 
 app.on('will-quit', () => {
