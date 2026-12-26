@@ -16,6 +16,8 @@ declare global {
         __initAuth: any;
         __initEditor: any;
         __initNotes: any;
+        __initLearning: any;
+        __openLearningEntity?: (targetType: string, targetId: string) => boolean;
         mdExport: any;
         bus: Bus;
         store: Store;

@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; connect-src 'none';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: monolith-asset:; connect-src 'none';">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>MONOLITH</title>
     <link rel="stylesheet" href="styles.css">
@@ -20,6 +20,7 @@
                 <button class="nav-pill" data-nav="calendar">Задачи</button>
                 <button class="nav-pill" data-nav="board">Проекты</button>
                 <button class="nav-pill" data-nav="notes">Заметки</button>
+                <button class="nav-pill" data-nav="learning">Обучение</button>
             </div>
 
             <div class="top-bar-right">
@@ -284,6 +285,23 @@
                             </div>
                         </div>
                         <div id="kanbanContent" class="kanban-wrap"></div>
+                    </div>
+                </div>
+                <!-- Обучение / Learning -->
+                <div id="work-learning" class="work-content hidden learning-page">
+                    <div class="learning-shell">
+                        <div class="work-header learning-header">
+                            <div class="work-title-group learning-title-group">
+                                <div>
+                                    <h2 class="learning-title">Обучение</h2>
+                                    <p class="subtitle">Учебные темы, главы и связи</p>
+                                </div>
+                            </div>
+                            <div class="work-header-controls">
+                                <button id="learningRefreshBtn" type="button" class="btn-secondary learning-refresh-btn" data-learning-action="refresh" title="Обновить учебный граф">↻ Обновить</button>
+                            </div>
+                        </div>
+                        <div id="learningView" class="learning-view" data-state="idle" aria-live="polite" aria-busy="false"></div>
                     </div>
                 </div>
                 <!-- Финансы -->

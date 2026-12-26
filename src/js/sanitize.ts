@@ -45,6 +45,7 @@ function safeHref(u: string): boolean {
 function safeImgSrc(u: string): boolean {
     const s = String(u || '').trim();
     if (!s) return false;
+    if (/^monolith-asset:\/\/att-[a-f0-9]{32}$/i.test(s)) return true;
     if (/^(file:|data:image\/)/i.test(s)) return true;
     return !/^[a-z][a-z0-9+.-]*:/i.test(s); // только локальные/относительные, без http/https/ftp/javascript
 }

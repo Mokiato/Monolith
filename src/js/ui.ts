@@ -130,6 +130,7 @@ export function handleUnlocked(res: UnlockedResult | null): void {
 }
 
 export function promptDialog(title: string, fields: PromptField[], okText: string = 'OK'): Promise<Record<string, string> | null> {
+    if (!promptModal) return Promise.resolve(null);
     return new Promise(res => {
         promptResolve = res;
         promptModalTitle.textContent = title;
@@ -169,7 +170,9 @@ export function confirmDialog(m: string): Promise<boolean> {
 }
 
 (function initUI() {
-    promptModal = document.getElementById('promptModal')!;
+    const pm = document.getElementById('promptModal');
+    if (!pm) return;
+    promptModal = pm;
     promptModalTitle = document.getElementById('promptModalTitle')!;
     promptModalFields = document.getElementById('promptModalFields')!;
     promptOkBtn = document.getElementById('promptOkBtn') as HTMLButtonElement;

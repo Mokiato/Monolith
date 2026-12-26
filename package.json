@@ -12,7 +12,9 @@
     "postinstall": "electron-builder install-app-deps"
   },
   "dependencies": {
-    "better-sqlite3": "^11.10.0"
+    "better-sqlite3": "^11.10.0",
+    "yauzl": "^2.10.0",
+    "yazl": "^3.3.1"
   },
   "devDependencies": {
     "@electron/rebuild": "^4.2.0",
@@ -34,6 +36,16 @@
     "files": [
       "src/**/*",
       "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../LearnNow",
+        "to": "LearnNow",
+        "filter": [
+          "roadmap.json",
+          "roadmap.js"
+        ]
+      }
     ],
     "asarUnpack": [
       "**/node_modules/better-sqlite3/build/Release/*.node"

@@ -1,7 +1,30 @@
-const { app, BrowserWindow, ipcMain, Tray, Menu, dialog, globalShortcut, nativeImage, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, dialog, globalShortcut, nativeImage, Notification, protocol, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const Database = require('better-sqlite3');
+const { ensureLearningSchema } = require('./db/learning-repository');
+const {
+    ASSET_SCHEME,
+    AttachmentError,
+    ensureAttachmentSchema,
+    createAttachmentStore,
+    createAssetProtocolHandler,
+} = require('./attachments/attachment-store');
+const { ensureMigrationSchema, runLearnNowMigration } = require('./learning/learnnow-migration');
+const { registerLearningIpc } = require('./learning/learning-ipc');
+const {
+    BackupError,
+    createLearningBackupManager,
+} = require('./learning/learning-backup');
+
+// Регистрируем схему до app.whenReady — требование Electron для custom protocol.
+// bypassCSP намеренно не включаем: доступ к ассетам разрешается точечно в CSP index.html.
+protocol.registerSchemesAsPrivileged([
+    {
+        scheme: ASSET_SCHEME,
+        privileges: { standard: true, secure: true, stream: true },
+    },
+]);
 
 // === ПУТИ / PATHS ===
 const DATA_DIR = path.join(app.getPath('userData'), 'data');
@@ -14,6 +37,9 @@ const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 МБ
 
 let USERS_DIR = null, UPLOADS_DIR = null, DB_PATH = null;
 let mainWindow, tray, backupTimer, db = null, dbReady = null;
+let attachmentStore = null, attachmentStoreDb = null;
+let learningMigrationStatus = { state: 'pending', result: null, updatedAt: null };
+let learningMigrationPromise = null;
 
 // === CRASH-ЛОГИ ===
 function logCrash(err) {
@@ -52,6 +78,221 @@ function setAppPaths() {
     
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+}
+
+function getAttachmentStore() {
+    if (!db || !UPLOADS_DIR) return null;
+    if (!attachmentStore || attachmentStoreDb !== db) {
+        attachmentStore = createAttachmentStore({
+            db,
+            uploadsDir: UPLOADS_DIR,
+            maxImageBytes: MAX_IMAGE_BYTES,
+            maxFileBytes: MAX_UPLOAD_BYTES,
+        });
+        attachmentStoreDb = db;
+    }
+    return attachmentStore;
+}
+
+function reportAttachmentError(err) {
+    logCrash(err);
+    const known = err instanceof AttachmentError;
+    const message = known ? err.message : 'Не удалось сохранить вложение';
+    try {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            dialog.showMessageBox(mainWindow, {
+                type: 'warning',
+                title: 'Вложение не сохранено',
+                message,
+                detail: known ? `Код ошибки: ${err.code}` : '',
+            }).catch(() => {});
+        }
+    } catch (_) {}
+    return null;
+}
+
+// === МИГРАЦИЯ LEARN NOW ===
+// LearnNow использует app.getPath('userData') без app.setPath; при productName "Roadmap"
+// его каталог данных — <appData>/Roadmap. Дополнительно проверяются имена пакета/старых версий.
+function getLearnNowMigrationPaths() {
+    const appDataDir = app.getPath('appData');
+    const appDir = app.getAppPath();
+    const resourcesDir = process.resourcesPath || '';
+
+    const userDataDirs = [
+        path.join(appDataDir, 'Roadmap'),
+        path.join(appDataDir, 'learnnow'),
+        path.join(appDataDir, 'roadmap-learner'),
+    ];
+
+    const seedCandidates = [
+        path.join(appDir, 'src', 'assets', 'learnnow', 'roadmap.json'),
+        path.join(appDir, 'src', 'assets', 'learnnow', 'roadmap.js'),
+        path.join(appDir, '..', 'LearnNow', 'roadmap.json'),
+        path.join(appDir, '..', 'LearnNow', 'roadmap.js'),
+    ];
+    if (resourcesDir) {
+        seedCandidates.push(path.join(resourcesDir, 'LearnNow', 'roadmap.json'));
+        seedCandidates.push(path.join(resourcesDir, 'LearnNow', 'roadmap.js'));
+    }
+
+    return { userDataDirs, seedFiles: Array.from(new Set(seedCandidates)) };
+}
+
+function setLearningMigrationStatus(result) {
+    const resultStatus = result && result.status ? result.status : 'error';
+    const stateByStatus = {
+        migrated: 'completed',
+        already_migrated: 'already_completed',
+        conflict: 'conflict',
+        no_source: 'no_source',
+        error: 'error',
+    };
+    learningMigrationStatus = {
+        state: stateByStatus[resultStatus] || 'error',
+        result,
+        updatedAt: new Date().toISOString(),
+    };
+    return result;
+}
+
+function getLearningMigrationStatus() {
+    return {
+        state: learningMigrationStatus.state,
+        result: learningMigrationStatus.result,
+        updatedAt: learningMigrationStatus.updatedAt,
+    };
+}
+
+function runLearningMigrationNow() {
+    if (!db) {
+        return Promise.resolve(
+            setLearningMigrationStatus({
+                status: 'error',
+                code: 'db_unavailable',
+                message: 'База данных ещё не готова для миграции LearnNow',
+            })
+        );
+    }
+    if (learningMigrationPromise) return learningMigrationPromise;
+
+    const store = getAttachmentStore();
+    if (!store) {
+        return Promise.resolve(
+            setLearningMigrationStatus({
+                status: 'error',
+                code: 'store_unavailable',
+                message: 'Хранилище вложений ещё не готово для миграции LearnNow',
+            })
+        );
+    }
+
+    learningMigrationStatus = { state: 'running', result: null, updatedAt: new Date().toISOString() };
+    const { userDataDirs, seedFiles } = getLearnNowMigrationPaths();
+
+    learningMigrationPromise = runLearnNowMigration({
+        db,
+        attachmentStore: store,
+        userDataDirs,
+        seedFiles,
+    })
+        .then((result) => {
+            setLearningMigrationStatus(result);
+            if (result.status === 'error') {
+                logCrash(new Error(`[LearnNow migration] ${result.code}: ${result.message}`));
+            }
+            return result;
+        })
+        .catch((err) => {
+            logCrash(err);
+            const result = {
+                status: 'error',
+                code: 'migration_exception',
+                message: `Непредвиденная ошибка миграции LearnNow: ${
+                    err && err.message ? err.message : String(err)
+                }`,
+            };
+            setLearningMigrationStatus(result);
+            return result;
+        })
+        .finally(() => {
+            learningMigrationPromise = null;
+        });
+
+    return learningMigrationPromise;
+}
+
+async function showLearningMigrationNotice(result) {
+    if (!result || !mainWindow || mainWindow.isDestroyed()) return;
+
+    try {
+        if (result.status === 'error') {
+            const { response } = await dialog.showMessageBox(mainWindow, {
+                type: 'warning',
+                title: 'Миграция данных LearnNow',
+                message: 'Не удалось перенести данные LearnNow в Monolith',
+                detail:
+                    `${result.message}\n\n` +
+                    'Исходные файлы LearnNow не изменяются. Можно повторить попытку.',
+                buttons: ['Повторить', 'Позже'],
+                defaultId: 0,
+                cancelId: 1,
+            });
+
+            if (response === 0) {
+                const retried = await runLearningMigrationNow();
+                if (retried.status === 'error' || retried.status === 'conflict') {
+                    await showLearningMigrationNotice(retried);
+                } else if (retried.status === 'migrated') {
+                    if (mainWindow && !mainWindow.isDestroyed()) {
+                        await dialog.showMessageBox(mainWindow, {
+                            type: 'info',
+                            title: 'Миграция данных LearnNow',
+                            message: 'Данные LearnNow перенесены в Monolith',
+                            detail:
+                                `Тем: ${retried.counts.nodes}, связей: ${retried.counts.links}, ` +
+                                `глав: ${retried.counts.chapters}, вложений: ${retried.counts.attachments}.`,
+                            buttons: ['OK'],
+                        });
+                    }
+                }
+            }
+        } else if (result.status === 'conflict') {
+            await dialog.showMessageBox(mainWindow, {
+                type: 'warning',
+                title: 'Миграция данных LearnNow',
+                message: 'В Monolith уже есть учебный граф',
+                detail:
+                    `${result.message}\n\n` +
+                    'Решение о переносе оставлено явному импорту пользователя.',
+                buttons: ['Понятно'],
+                defaultId: 0,
+            });
+        }
+    } catch (_) {}
+}
+
+function scheduleLearningMigrationOnStartup() {
+    const start = () => {
+        setTimeout(() => {
+            runLearningMigrationNow().then((result) => {
+                if (result.status === 'error' || result.status === 'conflict') {
+                    showLearningMigrationNotice(result);
+                }
+            });
+        }, 0);
+    };
+
+    if (
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        mainWindow.webContents &&
+        mainWindow.webContents.isLoading()
+    ) {
+        mainWindow.webContents.once('did-finish-load', start);
+    } else {
+        start();
+    }
 }
 
 // === БАЗА ДАННЫХ / DATABASE ===
@@ -959,6 +1200,9 @@ function initDatabase() {
   try { db.run('ALTER TABLE board_items ADD COLUMN meta TEXT'); } catch (e) {}
 
   finEnsureSeed();
+  ensureLearningSchema(db);
+  ensureAttachmentSchema(db);
+  ensureMigrationSchema(db);
 
   // Проверяем целостность внешних ключей.
   // Если нарушений нет — включаем foreign_keys.
@@ -1072,45 +1316,48 @@ function createTray() {
         tray.on('click', () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show(); });
     } catch (e) { console.error('[Tray Error]', e); }
 }
+function createAppBackupManager() {
+    const store = getAttachmentStore();
+    if (!db || !DB_PATH || !UPLOADS_DIR || !store) {
+        throw new BackupError('backup_unavailable', 'Хранилище данных ещё не готово для резервной копии');
+    }
+    return createLearningBackupManager({
+        backupRoot: BACKUP_ROOT,
+        db,
+        attachmentStore: store,
+        uploadsDir: UPLOADS_DIR,
+        dbPath: DB_PATH,
+        keep: 10,
+    });
+}
+
 function pruneBackups() {
     try {
-        if (!fs.existsSync(BACKUP_ROOT)) return;
-        const entries = fs.readdirSync(BACKUP_ROOT, { withFileTypes: true })
-            .filter(d => d.isDirectory())
-            .map(d => {
-                const full = path.join(BACKUP_ROOT, d.name);
-                let mtime = 0;
-                try { mtime = fs.statSync(full).mtimeMs; } catch (_) {}
-                return { full, mtime, name: d.name };
-            })
-            .sort((a, b) => b.mtime - a.mtime);
-
-        const stale = entries.slice(10);
-        for (const item of stale) {
-            try { fs.rmSync(item.full, { recursive: true, force: true }); } catch (_) {}
-        }
-    } catch (err) { logCrash(err); }
+        if (!db) return;
+        createAppBackupManager().pruneBackups(10);
+    } catch (err) {
+        logCrash(err);
+    }
 }
-function createBackup() {
+
+async function createLearningRecoveryPoint(reason) {
+    const manager = createAppBackupManager();
+    const result = await manager.createBackup({
+        reason: typeof reason === 'string' && reason ? reason : 'learning_recovery',
+    });
+    return {
+        ok: true,
+        name: result.name,
+        createdAt: result.manifest ? result.manifest.createdAt : null,
+    };
+}
+
+async function createBackup() {
     if (!db || !DB_PATH) return false;
     try {
-        try { db.raw.pragma('wal_checkpoint(TRUNCATE)'); } catch (walErr) {}
-
-        const ts = new Date().toISOString().replace(/[:.]/g, '-');
-        const backupDir = path.join(BACKUP_ROOT, `backup-${ts}`);
-        fs.mkdirSync(backupDir, { recursive: true });
-
-        // 1. База данных
-        fs.copyFileSync(DB_PATH, path.join(backupDir, 'monolith.db'));
-
-        // 2. Загруженные изображения
-        if (UPLOADS_DIR && fs.existsSync(UPLOADS_DIR)) {
-            try {
-                fs.cpSync(UPLOADS_DIR, path.join(backupDir, 'uploads'), { recursive: true, force: true });
-            } catch (uploadsErr) { logCrash(uploadsErr); }
-        }
-
-        pruneBackups();
+        const manager = createAppBackupManager();
+        // WAL-safe снимок SQLite через raw.backup() + manifest и проверка вложений.
+        await manager.createBackup({ reason: 'scheduled' });
         return true;
     } catch (err) {
         logCrash(err);
@@ -1120,7 +1367,7 @@ function createBackup() {
 
 function startBackupSystem() {
     backupTimer = setInterval(() => {
-        createBackup();
+        void createBackup();
     }, BACKUP_INTERVAL);
 }
 function finCheckCurrencyRate(currency) {
@@ -1251,6 +1498,37 @@ function setupIPC() {
     });
     ipcMain.handle('get-autostart', () => {
         try { return { on: app.getLoginItemSettings({ name: 'Monolith' }).openAtLogin }; } catch (err) { return { on: false }; }
+    });
+
+    // --- МОДУЛЬ ОБУЧЕНИЯ (IPC) ---
+    registerLearningIpc({
+        ipcMain,
+        getDb: () => db,
+        getAttachmentStore,
+        getMainWindow: () => mainWindow,
+        showOpenDialog: (win, options) => dialog.showOpenDialog(win, options),
+        showSaveDialog: (win, options) => dialog.showSaveDialog(win, options),
+        showMessageBox: (win, options) => dialog.showMessageBox(win, options),
+        waitReady: () => dbReady,
+        getMigrationStatus: getLearningMigrationStatus,
+        retryMigration: runLearningMigrationNow,
+        createRecoveryPoint: createLearningRecoveryPoint,
+        getSeedFiles: () => getLearnNowMigrationPaths().seedFiles,
+        getDocumentsDir: () => app.getPath('documents'),
+        openDataFolder: async () => {
+            try {
+                fs.mkdirSync(DATA_DIR, { recursive: true });
+                const openError = await shell.openPath(DATA_DIR);
+                if (openError) return { ok: false, error: 'open_failed', message: String(openError) };
+                return { ok: true };
+            } catch (err) {
+                logCrash(err);
+                return { ok: false, error: 'open_failed' };
+            }
+        },
+        fetchImpl: (url, init) => fetch(url, init),
+        maxExternalImageBytes: MAX_IMAGE_BYTES,
+        logError: logCrash,
     });
 
             // --- ДОСКИ (Miro) ---
@@ -3805,15 +4083,29 @@ throw err;
 }
 });
     ipcMain.handle('upload-image', async () => {
-        if (!UPLOADS_DIR) return null;
+        const store = getAttachmentStore();
+        if (!store) return null;
         const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'], filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp'] }] });
         if (result.canceled || result.filePaths.length === 0) return null;
-        return copyToUploads(result.filePaths[0]);
+        try {
+            return store.importFile(result.filePaths[0]).url;
+        } catch (err) {
+            return reportAttachmentError(err);
+        }
     });
-    ipcMain.handle('process-dropped-file', async (event, filePath) => copyToUploads(filePath));
+    ipcMain.handle('process-dropped-file', async (event, filePath) => {
+        const store = getAttachmentStore();
+        if (!store) return null;
+        try {
+            return store.importFile(filePath).url;
+        } catch (err) {
+            return reportAttachmentError(err);
+        }
+    });
     ipcMain.handle('save-image-buffer', async (event, payload) => {
         try {
-            if (!UPLOADS_DIR || !payload || !payload.buffer) return null;
+            const store = getAttachmentStore();
+            if (!store || !payload || !payload.buffer) return null;
 
             // Проверка размера ДО создания Buffer, чтобы избежать аллокации
             // огромного буфера (DoS-защита). ArrayBuffer.byteLength и
@@ -3822,23 +4114,27 @@ throw err;
                 ? payload.buffer.byteLength
                 : (payload.buffer.length || 0);
             if (rawSize > MAX_IMAGE_BYTES) {
+                const err = new AttachmentError(
+                    'too_large',
+                    `Файл больше допустимого размера ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} МБ`
+                );
                 logCrash(new Error(`save-image-buffer: rejected before alloc, size=${rawSize}`));
-                return null;
+                return reportAttachmentError(err);
             }
 
             const buf = Buffer.from(payload.buffer);
             if (buf.byteLength > MAX_IMAGE_BYTES) {
+                const err = new AttachmentError(
+                    'too_large',
+                    `Файл больше допустимого размера ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} МБ`
+                );
                 logCrash(new Error(`save-image-buffer: too large ${buf.byteLength}`));
-                return null;
+                return reportAttachmentError(err);
             }
 
             const ext = ['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(payload.ext) ? payload.ext : '.png';
-            const destPath = path.join(UPLOADS_DIR, `${Date.now()}${ext}`);
-            fs.writeFileSync(destPath, buf);
-
-            const { pathToFileURL } = require('url');
-            return pathToFileURL(destPath).toString();
-        } catch (err) { console.error('[Paste Image Error]', err); return null; }
+            return store.importBuffer(buf, { originalName: `screenshot${ext}` }).url;
+        } catch (err) { return reportAttachmentError(err); }
     });
     ipcMain.handle('open-external', async (event, url) => {
   const { shell } = require('electron');
@@ -3871,19 +4167,15 @@ throw err;
         // === БАГ-РЕПОРТЫ ===
     ipcMain.handle('get-reports-path', async () => REPORTS_DIR);
         ipcMain.handle('attach-file', async () => {
-        if (!UPLOADS_DIR) return null; // Защита: вызов до логина
+        const store = getAttachmentStore();
+        if (!store) return null; // Защита: вызов до логина
         const result = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'] });
         if (result.canceled || result.filePaths.length === 0) return null;
         const p = result.filePaths[0];
         try {
-            const st = fs.statSync(p);
-            if (!st.isFile() || st.size > MAX_UPLOAD_BYTES) return null;
-
-            const dest = path.join(UPLOADS_DIR, `${Date.now()}_${path.basename(p)}`);
-            fs.copyFileSync(p, dest);
-            const { pathToFileURL } = require('url');
-            return { name: path.basename(p), url: pathToFileURL(dest).toString() };
-        } catch (err) { return null; }
+            const attachment = store.importFile(p, { allowNonImage: true });
+            return { name: attachment.originalName || path.basename(p), url: attachment.url };
+        } catch (err) { return reportAttachmentError(err); }
     });
 
         ipcMain.handle('clean-reports', async (event, days) => {
@@ -3915,6 +4207,12 @@ throw err;
 ipcMain.handle('read-image-base64', async (event, urlOrPath) => {
   try {
     let p = String(urlOrPath || '');
+
+    if (/^(monolith-asset:|att-[a-f0-9]{32}$)/i.test(p)) {
+      const store = getAttachmentStore();
+      const result = store && store.readAsDataUrl(p);
+      return result && /^image\/(png|jpeg|gif|webp)$/.test(result.mime) ? result.dataUrl : null;
+    }
 
     if (p.startsWith('file://')) {
       const { fileURLToPath } = require('url');
@@ -4209,27 +4507,6 @@ function registerShortcuts() {
 ipcMain.on('register-shortcuts', () => {
     try { registerShortcuts(); } catch (e) { logCrash(e); }
 });
-function copyToUploads(filePath) {
-    if (!filePath || !UPLOADS_DIR) return null;
-    const ext = path.extname(filePath).toLowerCase();
-    if (!['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(ext)) return null;
-
-    try {
-        const abs = path.resolve(String(filePath));
-        const st = fs.statSync(abs);
-        if (!st.isFile() || st.size > MAX_UPLOAD_BYTES) {
-            logCrash(new Error(`copyToUploads: rejected (${st.size} bytes) ${abs}`));
-            return null;
-        }
-
-        const destPath = path.join(UPLOADS_DIR, `${Date.now()}${ext}`);
-        fs.copyFileSync(abs, destPath);
-
-        const { pathToFileURL } = require('url');
-        return pathToFileURL(destPath).toString();
-    } catch (err) { console.error('[Upload Error]', err); return null; }
-}
-
 // === НАПОМИНАНИЯ / REMINDERS ===
 const notifiedTasks = new Set();
 function startReminderSystem() {
@@ -4453,12 +4730,20 @@ app.whenReady().then(() => {
     }
 
     setupIPC();
+    try {
+        protocol.handle(ASSET_SCHEME, (request) => {
+            return createAssetProtocolHandler(getAttachmentStore())(request);
+        });
+    } catch (e) {
+        logCrash(e);
+    }
     createWindow();
     if (process.argv.includes('--hidden')) mainWindow.hide();
     createTray();
     registerShortcuts();
     startBackupSystem();
     startReminderSystem();
+    scheduleLearningMigrationOnStartup();
     
     app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) createWindow();

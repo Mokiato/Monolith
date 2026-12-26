@@ -210,16 +210,27 @@ document.addEventListener('DOMContentLoaded', () => {
     // 2. ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК
     // ==========================================
     const navBtns = document.querySelectorAll('.nav-btn');
+    const topNavPills = document.querySelectorAll('.nav-pill');
     const workHome = document.getElementById('work-home');
     const workNotes = document.getElementById('work-notes');
     const workCalendar = document.getElementById('work-calendar');
     const workBoard = document.getElementById('work-board');
     const workExtensions = document.getElementById('work-extensions');
     const workFinance = document.getElementById('work-finance');
+    const workLearning = document.getElementById('work-learning');
+
+    // Контроллер вкладки «Обучение» создаётся один раз; монтируется только при открытии вкладки.
+    var learningBridge = null;
+    try {
+        learningBridge = window.__initLearning ? window.__initLearning() : null;
+    } catch (e) {
+        console.error('Ошибка инициализации модуля обучения:', e);
+    }
+    window.learningBridge = learningBridge;
 
     // MONOLITH 2.0: на Главной/Задачах/Финансах нет сайдбара и кнопок экспорта/импорта
     function syncPageChrome(tab) {
-        const isBare = tab === 'home' || tab === 'calendar' || tab === 'finance'|| tab === 'board';
+        const isBare = tab === 'home' || tab === 'calendar' || tab === 'finance' || tab === 'board' || tab === 'learning';
         document.body.classList.toggle('bare-page', isBare);
         document.body.classList.toggle('home-active', tab === 'home');
         ['exportDataBtn', 'exportMdAllBtn', 'importDataBtn'].forEach(id => {
@@ -235,6 +246,30 @@ document.addEventListener('DOMContentLoaded', () => {
         if (workBoard) workBoard.classList.toggle('hidden', tab !== 'board');
         if (workExtensions) workExtensions.classList.toggle('hidden', tab !== 'extensions');
         if (workFinance) workFinance.classList.toggle('hidden', tab !== 'finance');
+        if (workLearning) workLearning.classList.toggle('hidden', tab !== 'learning');
+    }
+
+    // Единая точка переключения вкладок для верхней навигации и (если есть) боковых кнопок.
+    function activateTab(tab) {
+        if (!tab) return;
+        navBtns.forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+        topNavPills.forEach(b => b.classList.toggle('active', b.getAttribute('data-nav') === tab));
+        showWorkView(tab);
+
+        if (tab !== 'learning' && learningBridge) learningBridge.unmount();
+
+        if (tab === 'notes' && typeof notesBridge !== 'undefined' && notesBridge) {
+            notesBridge.onTabNotes();
+        } else if (tab === 'calendar') {
+            syncKanbanTasks();
+            renderCalendar();
+        } else if (tab === 'board' && typeof boardBridge !== 'undefined' && boardBridge) {
+            boardBridge.onTabBoard();
+        } else if (tab === 'finance' && window.financeBridge) {
+            window.financeBridge.onTabFinance();
+        } else if (tab === 'learning' && learningBridge) {
+            learningBridge.mount();
+        }
     }
 
     // MONOLITH 2.0: PNG-иконки ярлыков (src/assets/home/*.png)
@@ -251,27 +286,25 @@ document.addEventListener('DOMContentLoaded', () => {
         el.addEventListener('click', () => {
             const btn = document.querySelector('.nav-btn[data-tab="' + el.dataset.goto + '"]');
             if (btn) btn.click();
+            else activateTab(el.dataset.goto);
         });
     });
 
     navBtns.forEach(btn => {
         btn.addEventListener('click', () => {
-            navBtns.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
+            activateTab(btn.dataset.tab);
+        });
+    });
 
-            const tab = btn.dataset.tab;
-            showWorkView(tab);
-
-            if (tab === 'notes' && typeof notesBridge !== 'undefined' && notesBridge) {
-                notesBridge.onTabNotes();
-            } else if (tab === 'calendar') {
-                syncKanbanTasks();
-                renderCalendar();
-            } else if (tab === 'board' && typeof boardBridge !== 'undefined' && boardBridge) {
-                boardBridge.onTabBoard();
-            } else if (tab === 'finance' && window.financeBridge) {
-                window.financeBridge.onTabFinance();
-            }
+    // Верхние iOS-пилюли: если в DOM есть скрытая боковая кнопка — используем её,
+    // иначе переключаем вкладку напрямую через ту же activateTab().
+    topNavPills.forEach(btn => {
+        btn.addEventListener('click', () => {
+            const tab = btn.getAttribute('data-nav');
+            if (!tab) return;
+            const sidebarBtn = document.querySelector(`.nav-btn[data-tab="${tab}"]`);
+            if (sidebarBtn) sidebarBtn.click();
+            else activateTab(tab);
         });
     });
 
@@ -397,11 +430,31 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (e) {
         console.error('Ошибка инициализации финансового дашборда:', e);
     }
-    window.financeBridge = financeBridge;
     window.__openNoteFromBoard = (id) => {
         const notesBtn = document.querySelector('.nav-btn[data-tab="notes"]');
         if (notesBtn) notesBtn.click();
         openNoteEditor(id);
+    };
+    window.__openLearningEntity = (targetType, targetId) => {
+        const id = String(targetId == null ? '' : targetId);
+        if (!id) return false;
+        if (targetType === 'note') {
+            const notes = Array.isArray(data && data.notes) ? data.notes : [];
+            const note = notes.find(n => String(n.id) === id && !n.deleted);
+            if (!note) return false;
+            activateTab('notes');
+            openNoteEditor(note.id);
+            return true;
+        }
+        if (targetType === 'task') {
+            const tasks = getTasks();
+            const task = (Array.isArray(tasks) ? tasks : []).find(t => String(t.id) === id);
+            if (!task) return false;
+            activateTab('calendar');
+            openTaskView(task.id);
+            return true;
+        }
+        return false;
     };
     window.__openBoardFromNote = (id) => {
         const boardBtn = document.querySelector('.nav-btn[data-tab="board"]');
@@ -412,18 +465,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // --- АВТОПЕРЕКЛЮЧЕНИЕ НА ВКЛАДКУ "ЗАПИСКИ" ПРИ НАВИГАЦИИ ---
     if (typeof bus !== 'undefined') {
         bus.on('switch-to-notes', () => {
-            navBtns.forEach(b => b.classList.remove('active'));
-            const notesBtn = document.querySelector('.nav-btn[data-tab="notes"]');
-            if (notesBtn) notesBtn.classList.add('active');
-            if (workHome) workHome.classList.add('hidden');
-            syncPageChrome('notes');
-            workNotes.classList.remove('hidden');
-            workCalendar.classList.add('hidden');
-            const workFinanceEl = document.getElementById('work-finance');
-            if (workFinanceEl) workFinanceEl.classList.add('hidden');
-            const workBoardEl = document.getElementById('work-board');
-            if (workBoardEl) workBoardEl.classList.add('hidden');
-            if (notesBridge) notesBridge.onTabNotes();
+            activateTab('notes');
         });
     }
     // ==========================================
@@ -1767,18 +1809,3 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 });
-    // Навигация из верхней панели
-    document.querySelectorAll('.nav-pill').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            const target = e.currentTarget;
-            const navId = target.getAttribute('data-nav');
-            
-            // Подсветка
-            document.querySelectorAll('.nav-pill').forEach(b => b.classList.remove('active'));
-            target.classList.add('active');
-            
-            // Клик по скрытой кнопке в сайдбаре для запуска штатной навигации
-            const sidebarBtn = document.querySelector(`.nav-btn[data-tab="${navId}"]`);
-            if (sidebarBtn) sidebarBtn.click();
-        });
-    });
