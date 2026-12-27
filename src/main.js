@@ -16,6 +16,11 @@ const {
     BackupError,
     createLearningBackupManager,
 } = require('./learning/learning-backup');
+const backupIo = require('./backup/backup-io');
+const schema = require('./db/schema');
+const deleteOps = require('./db/delete-operations');
+const { parseBoardItems } = require('./boards/board-items');
+const { createReminderScheduler } = require('./reminders/task-reminders');
 
 // Регистрируем схему до app.whenReady — требование Electron для custom protocol.
 // bypassCSP намеренно не включаем: доступ к ассетам разрешается точечно в CSP index.html.
@@ -302,9 +307,9 @@ function allRows(sql, params = []) {
 }
 function persist() {
     if (!db) return;
-    // better-sqlite3 пишет через WAL сам; persist — хук адаптера (сейчас no-op).
-    // Fallback с db.export() УДАЛЁН намеренно: в M3 export() возвращает пустышку,
-    // и любой случай без db.persist привёл бы к затиранию monolith.db нулями.
+    // Durability обеспечивает WAL + synchronous=NORMAL: commit попадает в WAL
+    // и переживает аварийный сбой процесса. Отдельный checkpoint/persist после
+    // каждой записи не требуется; persist() — совместимый no-op адаптера.
     db.persist();
 }
 
@@ -879,159 +884,9 @@ function finPeriodBoundsFromPayload(p) {
     };
 }
 function finCreateTables() {
-
-    db.run(`
-        CREATE TABLE IF NOT EXISTS fin_settings (
-            id INTEGER PRIMARY KEY CHECK (id = 1),
-            base_currency TEXT NOT NULL DEFAULT 'RUB',
-            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-        )
-    `);
-
-    db.run(`
-        CREATE TABLE IF NOT EXISTS fin_currencies (
-            code TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            symbol TEXT NOT NULL,
-            decimals INTEGER NOT NULL DEFAULT 2,
-            rate_to_base REAL,
-            is_active INTEGER NOT NULL DEFAULT 1,
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-        )
-    `);
-
-    db.run(`
-        CREATE TABLE IF NOT EXISTS fin_accounts (
-            id TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            type TEXT NOT NULL,
-            currency TEXT NOT NULL,
-            starting_balance_minor INTEGER NOT NULL DEFAULT 0,
-            icon TEXT,
-            color TEXT,
-            archived INTEGER NOT NULL DEFAULT 0,
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-        )
-    `);
-
-    db.run(`
-        CREATE TABLE IF NOT EXISTS fin_categories (
-            id TEXT PRIMARY KEY,
-            parent_id TEXT,
-            name TEXT NOT NULL,
-            icon TEXT NOT NULL DEFAULT '📁',
-            kind TEXT NOT NULL,
-            is_group INTEGER NOT NULL DEFAULT 0,
-            color TEXT,
-            archived INTEGER NOT NULL DEFAULT 0,
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            FOREIGN KEY(parent_id) REFERENCES fin_categories(id) ON DELETE SET NULL
-        )
-    `);
-
-    db.run(`
-        CREATE TABLE IF NOT EXISTS fin_transactions (
-            id TEXT PRIMARY KEY,
-            date TEXT NOT NULL,
-            type TEXT NOT NULL,
-            amount_minor INTEGER NOT NULL,
-            currency TEXT NOT NULL,
-            base_amount_minor INTEGER,
-            account_id TEXT NOT NULL,
-            to_account_id TEXT,
-            category_id TEXT,
-            comment TEXT,
-            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            FOREIGN KEY(account_id) REFERENCES fin_accounts(id),
-            FOREIGN KEY(to_account_id) REFERENCES fin_accounts(id),
-            FOREIGN KEY(category_id) REFERENCES fin_categories(id)
-        )
-    `);
-
-    db.run(`
-        CREATE TABLE IF NOT EXISTS fin_budgets (
-            id TEXT PRIMARY KEY,
-            category_id TEXT NOT NULL,
-            period_type TEXT NOT NULL,
-            period_start TEXT NOT NULL,
-            period_end TEXT NOT NULL,
-            limit_minor INTEGER NOT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            UNIQUE(category_id, period_start, period_end),
-            FOREIGN KEY(category_id) REFERENCES fin_categories(id)
-        )
-    `);
-
-    db.run(`
-        CREATE TABLE IF NOT EXISTS fin_goals (
-            id TEXT PRIMARY KEY,
-            title TEXT NOT NULL,
-            target_minor INTEGER NOT NULL,
-            currency TEXT NOT NULL,
-            saved_minor INTEGER NOT NULL DEFAULT 0,
-            deadline TEXT,
-            color TEXT,
-            archived INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-        )
-    `);
-
-    db.run(`
-        CREATE TABLE IF NOT EXISTS fin_debts (
-            id TEXT PRIMARY KEY,
-            title TEXT NOT NULL,
-            total_minor INTEGER NOT NULL,
-            currency TEXT NOT NULL,
-            paid_minor INTEGER NOT NULL DEFAULT 0,
-            direction TEXT NOT NULL,
-            due_date TEXT,
-            counterpart TEXT,
-            archived INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-        )
-    `);
-
-    db.run(`
-        CREATE TABLE IF NOT EXISTS fin_recurring (
-            id TEXT PRIMARY KEY,
-            title TEXT NOT NULL,
-            amount_minor INTEGER NOT NULL,
-            currency TEXT NOT NULL,
-            type TEXT NOT NULL,
-            category_id TEXT,
-            account_id TEXT NOT NULL,
-            period_type TEXT NOT NULL,
-            day_of_month INTEGER,
-            day_of_week INTEGER,
-            next_due_date TEXT,
-            active INTEGER NOT NULL DEFAULT 1,
-            last_manual_date TEXT,
-            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            FOREIGN KEY(account_id) REFERENCES fin_accounts(id),
-            FOREIGN KEY(category_id) REFERENCES fin_categories(id)
-        )
-    `);
-
-    db.run(`CREATE INDEX IF NOT EXISTS idx_fin_tx_date ON fin_transactions(date)`);
-    db.run(`CREATE INDEX IF NOT EXISTS idx_fin_tx_type ON fin_transactions(type)`);
-    db.run(`CREATE INDEX IF NOT EXISTS idx_fin_tx_account ON fin_transactions(account_id)`);
-    db.run(`CREATE INDEX IF NOT EXISTS idx_fin_tx_to_account ON fin_transactions(to_account_id)`);
-    db.run(`CREATE INDEX IF NOT EXISTS idx_fin_tx_category ON fin_transactions(category_id)`);
-    db.run(`CREATE INDEX IF NOT EXISTS idx_fin_tx_base_amount ON fin_transactions(base_amount_minor)`);
-    db.run(`CREATE INDEX IF NOT EXISTS idx_fin_tx_created ON fin_transactions(created_at)`);
-    db.run(`CREATE INDEX IF NOT EXISTS idx_fin_cat_parent ON fin_categories(parent_id)`);
-    db.run(`CREATE INDEX IF NOT EXISTS idx_fin_cat_kind ON fin_categories(kind)`);
-    db.run(`CREATE INDEX IF NOT EXISTS idx_fin_budget_period ON fin_budgets(period_start, period_end)`);
+    // Определения финансовых таблиц и индексов (с FK ON DELETE RESTRICT)
+    // находятся в src/db/schema.js — едином источнике для миграций и тестов.
+    schema.ensureFinanceTables(db);
 }
 
 function finEnsureSeed() {
@@ -1051,176 +906,49 @@ function finExportFinance() {
 }
 
 function finImportFinance(finance) {
-  if (!finance || typeof finance !== 'object') return;
-
-  // Белый список колонок по реальной схеме таблицы.
-  // Это защита от кривого JSON-бэкапа: имена колонок из файла не должны
-  // попадать в SQL напрямую как инъекция.
-  const allowedCols = new Map();
-
-  FIN_TABLES.forEach((t) => {
-    const info = allRows(`PRAGMA table_info(${t})`);
-    allowedCols.set(t, new Set(info.map((c) => String(c.name))));
-  });
-
-  // Удаляем в безопасном порядке: сначала зависимые таблицы.
-  FIN_DELETE_ORDER.forEach((t) => {
-    db.run(`DELETE FROM ${t}`);
-  });
-
-  // Вставляем заново.
-  // Порядок берём из FIN_TABLES, чтобы родители вставлялись раньше детей.
-  FIN_TABLES.forEach((t) => {
-    const rows = finance[t];
-
-    if (!Array.isArray(rows) || !rows.length) return;
-
-    const allow = allowedCols.get(t) || new Set();
-    const cols = Object.keys(rows[0]).filter((c) => allow.has(c));
-
-    if (!cols.length) return;
-
-    const sql = `
-      INSERT OR IGNORE INTO ${t} (${cols.join(',')})
-      VALUES (${cols.map(() => '?').join(',')})
-    `;
-
-    const stmt = db.prepare(sql);
-
-    try {
-      rows.forEach((r) => {
-        stmt.run(cols.map((c) => (r[c] === undefined ? null : r[c])));
-      });
-    } finally {
-      stmt.free();
-    }
-  });
+  // Импорт финансовых таблиц: объединение колонок по всем строкам,
+  // без INSERT OR IGNORE, в транзакции (см. E2-19).
+  return backupIo.importFinanceTables(db, finance);
 }
 
 function initDatabase() {
   const rawDb = new Database(DB_PATH);
 
-  // === PRAGMA ===
-  rawDb.pragma('journal_mode = WAL');
-  rawDb.pragma('busy_timeout = 5000');
-  rawDb.pragma('synchronous = NORMAL');
-
-  // Сначала временно отключаем FK, чтобы пережить легаси-данные.
-  // Потом проверим foreign_key_check и включим, если нарушений нет.
-  rawDb.pragma('foreign_keys = OFF');
-
-  db = createBetterSqlite3Adapter(rawDb);
-
-  db.run(`
-    CREATE TABLE IF NOT EXISTS categories (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      icon TEXT NOT NULL DEFAULT '📁',
-      parent_id TEXT,
-      is_system INTEGER NOT NULL DEFAULT 0,
-      color TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-    )
-  `);
-
-  db.run(`
-    CREATE TABLE IF NOT EXISTS notes (
-      id TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      content TEXT NOT NULL DEFAULT '',
-      category_id TEXT,
-      icon TEXT NOT NULL DEFAULT '📄',
-      color TEXT NOT NULL DEFAULT '#3498db',
-      pinned INTEGER NOT NULL DEFAULT 0,
-      cover TEXT,
-      cover_x INTEGER NOT NULL DEFAULT 50,
-      cover_y INTEGER NOT NULL DEFAULT 50,
-      deleted INTEGER NOT NULL DEFAULT 0,
-      trash_from TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-    )
-  `);
-
-  db.run(`
-    CREATE TABLE IF NOT EXISTS tasks (
-      id TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      date TEXT NOT NULL,
-      "start" TEXT NOT NULL,
-      "end" TEXT,
-      "desc" TEXT,
-      color TEXT NOT NULL DEFAULT '#e74c3c',
-      remind INTEGER NOT NULL DEFAULT 10,
-      done INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-    )
-  `);
-
-  db.run(`
-    CREATE TABLE IF NOT EXISTS boards (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      icon TEXT NOT NULL DEFAULT '📋',
-      color TEXT NOT NULL DEFAULT '#3b82f6',
-      view_x REAL NOT NULL DEFAULT 0,
-      view_y REAL NOT NULL DEFAULT 0,
-      zoom REAL NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-    )
-  `);
-
-  db.run(`
-    CREATE TABLE IF NOT EXISTS board_items (
-      id TEXT PRIMARY KEY,
-      board_id TEXT NOT NULL,
-      type TEXT NOT NULL,
-      x REAL NOT NULL,
-      y REAL NOT NULL,
-      w REAL NOT NULL,
-      h REAL NOT NULL,
-      color TEXT NOT NULL DEFAULT '#fbbf24',
-      text TEXT NOT NULL DEFAULT '',
-      src TEXT,
-      font_size INTEGER NOT NULL DEFAULT 16,
-      ord INTEGER NOT NULL DEFAULT 0
-    )
-  `);
-
-  try { db.run('ALTER TABLE board_items ADD COLUMN points TEXT'); } catch (e) {}
-  try { db.run('ALTER TABLE board_items ADD COLUMN frame_id TEXT'); } catch (e) {}
-  try { db.run('ALTER TABLE notes ADD COLUMN note_desc TEXT'); } catch (e) {}
-  try { db.run('ALTER TABLE board_items ADD COLUMN rot REAL'); } catch (e) {}
-  try { db.run('ALTER TABLE board_items ADD COLUMN sw REAL'); } catch (e) {}
-  try { db.run('ALTER TABLE board_items ADD COLUMN from_id TEXT'); } catch (e) {}
-  try { db.run('ALTER TABLE board_items ADD COLUMN to_id TEXT'); } catch (e) {}
-  try { db.run('ALTER TABLE board_items ADD COLUMN align TEXT'); } catch (e) {}
-  try { db.run('ALTER TABLE board_items ADD COLUMN note_id TEXT'); } catch (e) {}
-  try { db.run('ALTER TABLE boards ADD COLUMN kind TEXT'); } catch (e) {}
-  try { db.run('ALTER TABLE board_items ADD COLUMN meta TEXT'); } catch (e) {}
-
-  finEnsureSeed();
-  ensureLearningSchema(db);
-  ensureAttachmentSchema(db);
-  ensureMigrationSchema(db);
-
-  // Проверяем целостность внешних ключей.
-  // Если нарушений нет — включаем foreign_keys.
-  // Если есть — оставляем выключенными, чтобы не ломать старую базу.
   try {
-    const fkProblems = rawDb.pragma('foreign_key_check');
+    // === PRAGMA / DURABILITY ===
+    // WAL + synchronous=NORMAL: commit транзакции попадает в WAL и переживает
+    // аварийное завершение процесса; отдельный checkpoint/persist после каждой
+    // записи не требуется (WAL — штатный механизм сохранения SQLite).
+    rawDb.pragma('journal_mode = WAL');
+    rawDb.pragma('busy_timeout = 5000');
+    rawDb.pragma('synchronous = NORMAL');
+    rawDb.pragma('foreign_keys = OFF');
 
-    if (Array.isArray(fkProblems) && fkProblems.length > 0) {
-      console.warn('[DB] foreign_key_check: найдены нарушения FK', fkProblems.slice(0, 20));
-      logCrash(new Error(`[DB] foreign_key_check: ${fkProblems.length} нарушений; sample=${JSON.stringify(fkProblems.slice(0, 20))}`));
-      // foreign_keys остаётся OFF
-    } else {
-      rawDb.pragma('foreign_keys = ON');
-    }
-  } catch (e) {
-    logCrash(e);
+    db = createBetterSqlite3Adapter(rawDb);
+
+    // Базовые таблицы создаются явно; пустых catch вокруг миграций нет.
+    schema.ensureCoreTables(db);
+    finCreateTables();
+    ensureLearningSchema(db);
+    ensureAttachmentSchema(db);
+    ensureMigrationSchema(db);
+
+    // Версионируемые миграции (PRAGMA user_version): добавление legacy-колонок
+    // и пересборка таблиц с требуемыми FK. Ошибка логируется и останавливает запуск.
+    schema.runSchemaMigrations(db, { logError: logCrash });
+
+    finEnsureSeed();
+
+    // FK включаются всегда; уже существующие нарушения фиксируются в логе,
+    // но не удаляются автоматически. Новые недопустимые записи отклоняет SQLite.
+    schema.enableForeignKeys(db, { logError: logCrash });
+  } catch (err) {
+    try { if (db && typeof db.close === 'function') db.close(); } catch (_) {}
+    try { rawDb.close(); } catch (_) {}
+    db = null;
+    logCrash(err);
+    throw err;
   }
-
 }
 
 // === ОКНО / WINDOW ===
@@ -1265,6 +993,13 @@ function createWindow() {
 });
     if (ws?.isMaximized) mainWindow.maximize();
     mainWindow.loadFile(path.join(__dirname, 'index.html'));
+    // Запрет навигации на внешние URL — все внешние ссылки открываются
+    // только через подтверждаемый IPC open-external.
+    mainWindow.webContents.on('will-navigate', (event) => {
+        event.preventDefault();
+    });
+    // Запрет открытия новых окон.
+    mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     // DevTools больше НЕ открывается автоматически.
     // При необходимости открыть вручную: меню View → Toggle Developer Tools.
     // setupContextMenu() перенесён в setupIPC() — иначе при пересоздании окна
@@ -1474,6 +1209,22 @@ function finCsvEscape(value) {
 }
 // === IPC ===
 function setupIPC() {
+    // Проверка отправителя для чувствительных IPC-операций.
+    // Разрешаем только вызовы из главного фрейма основного окна.
+    // Не считаем любой renderer или iframe доверенным.
+    function assertMainRenderer(event) {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+            return { ok: false, error: 'no_window' };
+        }
+        if (!event.senderFrame || !event.senderFrame.isMainFrame()) {
+            return { ok: false, error: 'untrusted_frame' };
+        }
+        if (event.sender !== mainWindow.webContents) {
+            return { ok: false, error: 'untrusted_sender' };
+        }
+        return null;
+    }
+
     // --- AUTH ---
     ipcMain.handle('get-users', async () => {
         const store = refreshUsersCache();
@@ -1543,28 +1294,26 @@ function setupIPC() {
         const k = kind === 'kanban' ? 'kanban' : 'canvas';
         const b = { id: 'board_' + Date.now(), name: name || 'Доска', icon: icon || '📋', color: color || '#3b82f6', kind: k };
         db.run('INSERT INTO boards (id,name,icon,color,kind) VALUES (?,?,?,?,?)', [b.id, b.name, b.icon, b.color, k]);
-        persist();
+
         return { ...b, viewX: 0, viewY: 0, zoom: 1 };
     });
     ipcMain.handle('rename-board', async (e, { id, name, icon, color }) => {
         if (!db) return { ok: false };
         await dbReady;
         db.run('UPDATE boards SET name=?, icon=?, color=? WHERE id=?', [name, icon, color, String(id)]);
-        persist();
+
         return { ok: true };
     });
     ipcMain.handle('delete-board', async (e, id) => {
-        if (!db) return { ok: false };
+        if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
-        db.run('DELETE FROM board_items WHERE board_id=?', [String(id)]);
-        db.run('DELETE FROM boards WHERE id=?', [String(id)]);
-        persist();
-        return { ok: true };
+        return deleteOps.deleteBoardWithItems(db, id, logCrash);
     });
     ipcMain.handle('get-board-items', async (e, boardId) => {
         if (!db) return { items: [] };
         await dbReady;
-        const items = allRows('SELECT * FROM board_items WHERE board_id=? ORDER BY ord', [String(boardId)]).map(r => ({ id: r.id, type: r.type, x: r.x, y: r.y, w: r.w, h: r.h, color: r.color, text: r.text, src: r.src || null, fontSize: r.font_size, points: r.points ? JSON.parse(r.points) : undefined, frameId: r.frame_id || undefined, rot: r.rot || 0, sw: r.sw || 0, fromId: r.from_id || undefined, toId: r.to_id || undefined, valign: r.align || '', noteId: r.note_id || undefined, meta: r.meta ? JSON.parse(r.meta) : undefined }));
+        const rows = allRows('SELECT * FROM board_items WHERE board_id=? ORDER BY ord', [String(boardId)]);
+        const items = parseBoardItems(rows, (msg) => console.warn(msg));
         return { items };
     });
     ipcMain.handle('save-board', async (e, payload) => {
@@ -1615,7 +1364,7 @@ String(payload.boardId)
 }
 });
 
-persist();
+
 return { success: true };
 } catch (err) {
 console.error('[Save Board Error]', err);
@@ -1650,33 +1399,47 @@ throw err;
         }
         return { ok: true, count };
     });
-    ipcMain.handle('wipe-all', async () => {
-  try { if (db) persist(); } catch (e) {}
-  if (db) {
-    try { db.close(); } catch (e) {}
-  }
-  db = null;
-  currentUser = null;
-  dbReady = null;
-  try { notifiedTasks.clear(); } catch (_) {}
-
-  try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch (e) {}
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  refreshUsersCache();
-
-  return { ok: true };
-});
-    ipcMain.handle('logout', async () => {
-  try { if (db) persist(); } catch (e) {}
-  if (db) {
-    try { db.close(); } catch (e) {}
-  }
-  db = null;
-  currentUser = null;
-  dbReady = null;
-  try { notifiedTasks.clear(); } catch (_) {}
-  return { ok: true };
-});
+    ipcMain.handle('wipe-all', async (event, payload) => {
+        const senderErr = assertMainRenderer(event);
+        if (senderErr) return senderErr;
+        // Подтверждение проверяется в main-процессе, а не только в UI.
+        if (!backupIo.isWipeConfirmed(payload)) {
+            return { ok: false, error: 'confirm_required' };
+        }
+        return backupIo.performWipe({
+            dbPath: DB_PATH,
+            uploadsDir: UPLOADS_DIR,
+            weatherFile: WEATHER_FILE,
+            resetCaches: () => {
+                try { if (db) persist(); } catch (e) { logCrash(e); }
+                try { reminderScheduler.clear(); } catch (_) {}
+                weatherCache = null;
+            },
+            closeDb: () => {
+                if (db) {
+                    try { db.close(); } catch (e) { logCrash(e); }
+                }
+                db = null;
+                dbReady = null;
+                attachmentStore = null;
+                attachmentStoreDb = null;
+            },
+            initDb: () => {
+                // После очистки каталоги уже пересозданы; поднимаем схему и seed,
+                // чтобы приложение продолжило работать без перезапуска.
+                initDatabase();
+            },
+            logError: logCrash,
+        });
+    });
+    ipcMain.handle('logout', async (event) => {
+        const senderErr = assertMainRenderer(event);
+        if (senderErr) return senderErr;
+        // Авторизация удалена в Monolith 2.0; общая БД не закрывается,
+        // поэтому logout больше не оставляет приложение без данных.
+        try { reminderScheduler.clear(); } catch (_) {}
+        return { ok: true };
+    });
     
     // ============================================================
     // FINANCE PHASE 4: CHARTS + SPECIAL ENTITIES
@@ -2070,7 +1833,7 @@ typeSums.forEach(r => {
             VALUES (?, ?, ?, ?, ?, ?, ?, 0)
         `, [id, title, target, currency, saved, deadline, color]);
 
-        persist();
+
         return { ok: true, id };
     });
 
@@ -2105,18 +1868,14 @@ typeSums.forEach(r => {
             WHERE id = ?
         `, [title, target, currency, saved, deadline, color, archived, id]);
 
-        persist();
+
         return { ok: true };
     });
 
     ipcMain.handle('finance-delete-goal', async (event, id) => {
         if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
-
-        const goalId = String(id || '');
-        db.run('DELETE FROM fin_goals WHERE id = ?', [goalId]);
-        persist();
-        return { ok: true };
+        return deleteOps.deleteGoal(db, id, logCrash);
     });
 
     // ---------- ДОЛГИ ----------
@@ -2148,7 +1907,7 @@ typeSums.forEach(r => {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
         `, [id, title, total, currency, paid, direction, dueDate, counterpart]);
 
-        persist();
+
         return { ok: true, id };
     });
 
@@ -2185,18 +1944,14 @@ typeSums.forEach(r => {
             WHERE id = ?
         `, [title, total, currency, paid, direction, dueDate, counterpart, archived, id]);
 
-        persist();
+
         return { ok: true };
     });
 
     ipcMain.handle('finance-delete-debt', async (event, id) => {
         if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
-
-        const debtId = String(id || '');
-        db.run('DELETE FROM fin_debts WHERE id = ?', [debtId]);
-        persist();
-        return { ok: true };
+        return deleteOps.deleteDebt(db, id, logCrash);
     });
 
     // ---------- РЕГУЛЯРНЫЕ ПЛАТЕЖИ ----------
@@ -2246,7 +2001,7 @@ typeSums.forEach(r => {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `, [id, title, amount, acc.currency, type, categoryId, accountId, periodType, dayOfMonth, dayOfWeek, nextDueDate, active]);
 
-        persist();
+
         return { ok: true, id };
     });
 
@@ -2301,18 +2056,14 @@ typeSums.forEach(r => {
             WHERE id = ?
         `, [title, amount, acc.currency, type, categoryId, accountId, periodType, dayOfMonth, dayOfWeek, nextDueDate, active, id]);
 
-        persist();
+
         return { ok: true };
     });
 
     ipcMain.handle('finance-delete-recurring', async (event, id) => {
         if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
-
-        const recId = String(id || '');
-        db.run('DELETE FROM fin_recurring WHERE id = ?', [recId]);
-        persist();
-        return { ok: true };
+        return deleteOps.deleteRecurring(db, id, logCrash);
     });
     ipcMain.handle('finance-get-bootstrap', async () => {
         if (!db) return { ok: false, error: 'no_db' };
@@ -2690,7 +2441,7 @@ const orderSql = sortBy === 'amount'
         });
 
         finRecalcAllBaseAmounts();
-        persist();
+
         return { ok: true };
     });
 
@@ -2716,7 +2467,7 @@ const orderSql = sortBy === 'amount'
         `, [finalRate, code]);
 
         finRecalcAllBaseAmounts();
-        persist();
+
         return { ok: true, code, rate: finalRate };
     });
 
@@ -2751,7 +2502,7 @@ const orderSql = sortBy === 'amount'
             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
         `, [id, name, type, currency, starting, icon, color, maxSort + 1]);
 
-        persist();
+
         return { ok: true, id };
     });
 
@@ -2798,33 +2549,14 @@ const orderSql = sortBy === 'amount'
             WHERE id = ?
         `, [name, type, currency, starting, icon, color, archived, sort_order, id]);
 
-        persist();
+
         return { ok: true };
     });
 
     ipcMain.handle('finance-delete-account', async (event, id) => {
         if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
-
-        const accId = String(id || '');
-        const acc = allRows('SELECT * FROM fin_accounts WHERE id = ?', [accId])[0];
-        if (!acc) return { ok: false, error: 'account' };
-
-        const txCount = allRows(`
-            SELECT COUNT(*) AS c FROM fin_transactions
-            WHERE account_id = ? OR to_account_id = ?
-        `, [accId, accId])[0].c || 0;
-
-        if (txCount > 0) {
-            db.run(`
-                UPDATE fin_accounts SET archived = 1, updated_at = datetime('now','localtime') WHERE id = ?
-            `, [accId]);
-        } else {
-            db.run('DELETE FROM fin_accounts WHERE id = ?', [accId]);
-        }
-
-        persist();
-        return { ok: true, archived: txCount > 0 };
+        return deleteOps.deleteFinanceAccount(db, id, logCrash);
     });
     // ---------- КАТЕГОРИИ ----------
     ipcMain.handle('finance-create-category', async (event, payload) => {
@@ -2859,7 +2591,7 @@ const orderSql = sortBy === 'amount'
             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
         `, [id, parentId, name, icon, kind, isGroup, color, maxSort + 1]);
 
-        persist();
+
         return { ok: true, id };
     });
 
@@ -2904,33 +2636,14 @@ const orderSql = sortBy === 'amount'
             WHERE id = ?
         `, [parentId, name, icon, kind, isGroup, color, archived, sort_order, id]);
 
-        persist();
+
         return { ok: true };
     });
 
     ipcMain.handle('finance-delete-category', async (event, id) => {
         if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
-
-        const catId = String(id || '');
-        const cat = allRows('SELECT * FROM fin_categories WHERE id = ?', [catId])[0];
-        if (!cat) return { ok: false, error: 'category' };
-
-        if (cat.is_group) {
-            const kids = allRows('SELECT COUNT(*) AS c FROM fin_categories WHERE parent_id = ? AND archived = 0', [catId])[0].c || 0;
-            if (kids > 0) return { ok: false, error: 'has_children' };
-        }
-
-        const txCount = allRows('SELECT COUNT(*) AS c FROM fin_transactions WHERE category_id = ?', [catId])[0].c || 0;
-
-        if (txCount > 0) {
-            db.run(`UPDATE fin_categories SET archived = 1, updated_at = datetime('now','localtime') WHERE id = ?`, [catId]);
-        } else {
-            db.run('DELETE FROM fin_categories WHERE id = ?', [catId]);
-        }
-
-        persist();
-        return { ok: true, archived: txCount > 0 };
+        return deleteOps.deleteFinanceCategory(db, id, logCrash);
     });
         // ---------- БЮДЖЕТЫ ----------
     ipcMain.handle('finance-list-budgets', async (event, payload) => {
@@ -3088,7 +2801,7 @@ const orderSql = sortBy === 'amount'
             VALUES (?, ?, ?, ?, ?, ?)
         `, [newId, existing.category_id, next.period_type, next.start, next.end, existing.limit_minor]);
 
-        persist();
+
 
         return {
             ok: true,
@@ -3253,7 +2966,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
         let win = null;
         try {
             fs.writeFileSync(tmp, html, 'utf8');
-            win = new BrowserWindow({ show: false, width: 1000, height: 1400, webPreferences: { contextIsolation: true, nodeIntegration: false } });
+            win = new BrowserWindow({ show: false, width: 1000, height: 1400, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
             await win.loadFile(tmp);
             const pdf = await win.webContents.printToPDF({ pageSize: 'A4', printBackground: true, marginsType: 1 });
 
@@ -3397,7 +3110,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
             VALUES (?, ?, ?, ?, ?, ?)
         `, [id, categoryId, period.period_type, period.start, period.end, limit]);
 
-        persist();
+
         return { ok: true, id, period_start: period.start, period_end: period.end, period_label: period.label };
     });
 
@@ -3419,21 +3132,14 @@ td.r,th.r{text-align:right;white-space:nowrap}
             WHERE id = ?
         `, [limit, id]);
 
-        persist();
+
         return { ok: true };
     });
 
     ipcMain.handle('finance-delete-budget', async (event, id) => {
         if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
-
-        const budgetId = String(id || '');
-        const existing = allRows('SELECT id FROM fin_budgets WHERE id = ?', [budgetId])[0];
-        if (!existing) return { ok: false, error: 'budget' };
-
-        db.run('DELETE FROM fin_budgets WHERE id = ?', [budgetId]);
-        persist();
-        return { ok: true };
+        return deleteOps.deleteBudget(db, id, logCrash);
     });
     ipcMain.handle('finance-create-transaction', async (event, payload) => {
         if (!db) return { ok: false, error: 'no_db' };
@@ -3484,7 +3190,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `, [id, date, type, amount, currency, baseAmount, accountId, toAccountId, categoryId, comment || null]);
 
-        persist();
+
         return { ok: true, id };
     });
 
@@ -3542,18 +3248,14 @@ td.r,th.r{text-align:right;white-space:nowrap}
             WHERE id = ?
         `, [date, type, amount, currency, baseAmount, accountId, toAccountId, categoryId, comment || null, id]);
 
-        persist();
+
         return { ok: true };
     });
 
     ipcMain.handle('finance-delete-transaction', async (event, id) => {
         if (!db) return { ok: false, error: 'no_db' };
         await dbReady;
-
-        const txId = String(id || '');
-        db.run('DELETE FROM fin_transactions WHERE id = ?', [txId]);
-        persist();
-        return { ok: true };
+        return deleteOps.deleteTransaction(db, id, logCrash);
     });
 
     ipcMain.handle('finance-demo-fill', async () => {
@@ -3632,7 +3334,7 @@ stmt.free();
 }
 });
 
-persist();
+
 return { ok: true };
 } catch (err) {
 console.error('[Finance Demo Fill Error]', err);
@@ -3646,7 +3348,7 @@ return { ok: false, error: 'demo_fill' };
         // MONOLITH 2.0 FIX: удаляем ТОЛЬКО демо-транзакции (маркер в комментарии).
         // Раньше очищались все 5 таблиц целиком — реальные данные уничтожались.
         db.run("DELETE FROM fin_transactions WHERE comment IN ('Демо доход','Демо трата')");
-        persist();
+
         return { ok: true };
     });
 
@@ -3727,15 +3429,16 @@ insNote.free();
 }
 });
 
-persist();
+
 return { success: true };
 } catch (err) {
 console.error('[Save Notes Error]', err);
 throw err;
 }
-    // === CRUD: ЗАМЕТКИ ===
-    // Точечные операции вместо полной перезаписи. После миграции renderer на эти
-    // каналы старые save-notes / save-tasks можно удалить.
+});
+    // === CRUD: ЗАМЕТКИ (точечные операции вместо полной перезаписи) ===
+    // Регистрируются на верхнем уровне setupIPC, а не внутри save-notes,
+    // чтобы renderer мог использовать noteUpsert / noteDelete / categoryUpsert / categoryDelete.
     ipcMain.handle('note-upsert', async (event, n) => {
         if (!db || !n) return { ok: false, error: 'no_db' };
         await dbReady;
@@ -3776,7 +3479,7 @@ throw err;
                 n.trashFrom ? String(n.trashFrom) : null,
                 n.desc || null
             ]);
-            persist();
+
             return { ok: true };
         } catch (err) {
             logCrash(err);
@@ -3791,7 +3494,7 @@ throw err;
             const noteId = String(id || '');
             if (!noteId) return { ok: false, error: 'id' };
             db.run('DELETE FROM notes WHERE id = ?', [noteId]);
-            persist();
+
             return { ok: true };
         } catch (err) {
             logCrash(err);
@@ -3848,7 +3551,7 @@ throw err;
             } finally {
                 stmt.free();
             }
-            persist();
+
             return { ok: true, count: list.length };
         } catch (err) {
             logCrash(err);
@@ -3881,7 +3584,7 @@ throw err;
                 c.isSystem ? 1 : 0,
                 c.color || null
             ]);
-            persist();
+
             return { ok: true };
         } catch (err) {
             logCrash(err);
@@ -3900,7 +3603,6 @@ throw err;
             const mode = p.mode === 'cascade' ? 'cascade' : 'reparent';
 
             if (mode === 'cascade') {
-                // Удаляем подкатегории и их заметки рекурсивно
                 const ids = [catId];
                 let guard = 0;
                 while (guard++ < 20) {
@@ -3915,7 +3617,6 @@ throw err;
                     db.run(`DELETE FROM categories WHERE id IN (${ph})`, ids);
                 });
             } else {
-                // reparent: дети переходят в корень, заметки тоже
                 db.transaction(() => {
                     db.run('UPDATE categories SET parent_id = NULL WHERE parent_id = ?', [catId]);
                     db.run('UPDATE notes SET category_id = NULL WHERE category_id = ?', [catId]);
@@ -3923,7 +3624,7 @@ throw err;
                 });
             }
 
-            persist();
+
             return { ok: true, mode };
         } catch (err) {
             logCrash(err);
@@ -3962,7 +3663,8 @@ throw err;
                 t.remind || 0,
                 t.done ? 1 : 0
             ]);
-            persist();
+
+            reminderScheduler.forget(id);
             return { ok: true };
         } catch (err) {
             logCrash(err);
@@ -3977,7 +3679,7 @@ throw err;
             const taskId = String(id || '');
             if (!taskId) return { ok: false, error: 'id' };
             db.run('DELETE FROM tasks WHERE id = ?', [taskId]);
-            persist();
+            reminderScheduler.forget(taskId);
             return { ok: true };
         } catch (err) {
             logCrash(err);
@@ -4022,14 +3724,14 @@ throw err;
             } finally {
                 stmt.free();
             }
-            persist();
+
+            reminderScheduler.forgetMany(list.map(t => t && t.id).filter(Boolean));
             return { ok: true, count: list.length };
         } catch (err) {
             logCrash(err);
             return { ok: false, error: 'db' };
         }
     });
-});
     ipcMain.handle('get-tasks', async () => {
         if (!db) return [];
         await dbReady;
@@ -4075,7 +3777,8 @@ ins.free();
 }
 });
 
-persist();
+
+reminderScheduler.clear();
 return { success: true };
 } catch (err) {
 console.error('[Save Tasks Error]', err);
@@ -4240,9 +3943,18 @@ ipcMain.handle('read-image-base64', async (event, urlOrPath) => {
 });
 
     ipcMain.handle('submit-report', async (event, payload) => {
+        const senderErr = assertMainRenderer(event);
+        if (senderErr) return senderErr;
         try {
             const { type, text, images, logs } = payload || {};
             const kind = type === 'suggestion' ? 'suggestion' : 'bug';
+            // Лимиты на размер отчёта, чтобы не заполнять диск и не утекать данные.
+            const MAX_TEXT_LEN = 64 * 1024;
+            const MAX_LOGS_LEN = 64 * 1024;
+            const MAX_IMAGES_COUNT = 5;
+            const safeText = String(text || '').slice(0, MAX_TEXT_LEN);
+            const safeLogs = String(logs || '').slice(0, MAX_LOGS_LEN);
+            const safeImages = Array.isArray(images) ? images.slice(0, MAX_IMAGES_COUNT) : [];
             if (!fs.existsSync(REPORTS_DIR)) fs.mkdirSync(REPORTS_DIR, { recursive: true });
             const ts = new Date();
             const stamp = `${ts.getFullYear()}-${String(ts.getMonth() + 1).padStart(2, '0')}-${String(ts.getDate()).padStart(2, '0')}_${String(ts.getHours()).padStart(2, '0')}-${String(ts.getMinutes()).padStart(2, '0')}-${String(ts.getSeconds()).padStart(2, '0')}`;
@@ -4252,25 +3964,19 @@ ipcMain.handle('read-image-base64', async (event, urlOrPath) => {
                 type: kind,
                 date: ts.toISOString(),
                 appVersion: app.getVersion(),
-                text: String(text || ''),
+                text: safeText,
                 reportsLocation: REPORTS_DIR
             }, null, 2), 'utf8');
             if (kind === 'bug') {
-                fs.writeFileSync(path.join(dir, 'logs.txt'), String(logs || 'Нет логов'), 'utf8');
-                try {
-                    const crashPath = path.join(DATA_DIR, 'crash.log');
-                    if (fs.existsSync(crashPath)) {
-                        const crash = fs.readFileSync(crashPath, 'utf8');
-                        fs.writeFileSync(path.join(dir, 'crash.log'), crash.slice(-100000), 'utf8');
-                    }
-                } catch (e) {}
+                fs.writeFileSync(path.join(dir, 'logs.txt'), safeLogs, 'utf8');
             }
-            (images || []).forEach((img, i) => {
+            // Crash-лог не прикладывается автоматически — только по явному соглашению пользователя.
+            (safeImages || []).forEach((img, i) => {
                 try {
                     const m = String(img.dataUrl || '').match(/^data:image\/(\w+);base64,(.+)$/);
                     if (!m) return;
                     // Лимит: не более 5 МБ на изображение
-                    if (m[2].length > 7 * 1024 * 1024) return;
+                    if (m[2].length > 5 * 1024 * 1024) return;
                     const ext = ['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(m[1]) ? m[1] : 'png';
                     fs.writeFileSync(path.join(dir, `image_${i + 1}.${ext}`), Buffer.from(m[2], 'base64'));
                 } catch (e) {}
@@ -4283,169 +3989,61 @@ ipcMain.handle('read-image-base64', async (event, urlOrPath) => {
             return { ok: false };
         }
     });
-    ipcMain.handle('export-data', async () => {
-  if (!db) return { ok: false };
-  await dbReady;
+    ipcMain.handle('export-data', async (event) => {
+        const senderErr = assertMainRenderer(event);
+        if (senderErr) return senderErr;
+        if (!db) return { ok: false, error: 'no_db' };
+        await dbReady;
 
-  const result = await dialog.showSaveDialog(mainWindow, {
-    defaultPath: path.join(
-      app.getPath('documents'),
-      `monolith-backup-${new Date().toISOString().slice(0, 10)}.json`
-    ),
-    filters: [{ name: 'Monolith Backup', extensions: ['json'] }]
-  });
+        const result = await dialog.showSaveDialog(mainWindow, {
+            defaultPath: path.join(
+                app.getPath('documents'),
+                `monolith-backup-${new Date().toISOString().slice(0, 10)}.json`
+            ),
+            filters: [{ name: 'Monolith Backup', extensions: ['json'] }]
+        });
 
-  if (result.canceled || !result.filePath) return { ok: false };
+        if (result.canceled || !result.filePath) return { ok: false, canceled: true };
 
-  const images = {};
+        return backupIo.exportDataToFile({
+            db,
+            uploadsDir: UPLOADS_DIR,
+            weatherFile: WEATHER_FILE,
+            filePath: result.filePath,
+            logError: logCrash,
+        });
+    });
+    ipcMain.handle('import-data', async (event) => {
+        const senderErr = assertMainRenderer(event);
+        if (senderErr) return senderErr;
+        if (!db) return { ok: false, error: 'no_db' };
+        await dbReady;
+        if (!UPLOADS_DIR) return { ok: false, error: 'no_user' };
 
-  if (UPLOADS_DIR && fs.existsSync(UPLOADS_DIR)) {
-    // Защита от OOM: пропускаем файлы больше 10 МБ
-    const MAX_EXPORT_IMAGE = 10 * 1024 * 1024;
-    fs.readdirSync(UPLOADS_DIR).forEach(f => {
-      try {
-        const filePath = path.join(UPLOADS_DIR, f);
-        const st = fs.statSync(filePath);
-        if (st.size > MAX_EXPORT_IMAGE) {
-          console.warn(`[Export] Skipping large image: ${f} (${st.size} bytes)`);
-          return;
+        const result = await dialog.showOpenDialog(mainWindow, {
+            properties: ['openFile'],
+            filters: [{ name: 'Monolith Backup', extensions: ['json'] }]
+        });
+
+        if (result.canceled || result.filePaths.length === 0) return { ok: false, canceled: true };
+
+        const imported = backupIo.importDataFromFile({
+            db,
+            uploadsDir: UPLOADS_DIR,
+            weatherFile: WEATHER_FILE,
+            filePath: result.filePaths[0],
+            logError: logCrash,
+        });
+        if (imported && imported.ok) {
+            // Сбрасываем кэши, чтобы приложение сразу работало с новыми данными.
+            attachmentStore = null;
+            attachmentStoreDb = null;
+            weatherCache = null;
+            try { reminderScheduler.clear(); } catch (_) {}
+
         }
-        images[f] = fs.readFileSync(filePath).toString('base64');
-      } catch (e) {}
+        return imported;
     });
-  }
-
-
-  const payload = {
-    app: 'Monolith',
-    version: 3,
-    exportedAt: new Date().toISOString(),
-    weather: (() => { try { return JSON.parse(fs.readFileSync(WEATHER_FILE, 'utf8')); } catch (e) { return null; } })(),
-    categories: allRows('SELECT * FROM categories'),
-    notes: allRows('SELECT * FROM notes'),
-    tasks: allRows('SELECT * FROM tasks'),
-    boards: allRows('SELECT * FROM boards'),
-    board_items: allRows('SELECT * FROM board_items'),
-    finance: finExportFinance(),
-    images
-  };
-
-  fs.writeFileSync(result.filePath, JSON.stringify(payload, null, 2), 'utf8');
-
-  return { ok: true };
-});
-    ipcMain.handle('import-data', async () => {
-    if (!db) return { ok: false };
-    await dbReady;
-
-    const result = await dialog.showOpenDialog(mainWindow, {
-        properties: ['openFile'],
-        filters: [{ name: 'Monolith Backup', extensions: ['json'] }]
-    });
-
-    if (result.canceled || result.filePaths.length === 0) return { ok: false };
-
-    let raw;
-    try {
-        raw = JSON.parse(fs.readFileSync(result.filePaths[0], 'utf-8'));
-    } catch (e) {
-        return { ok: false, error: 'not-monolith' };
-    }
-
-    if (!raw || raw.app !== 'Monolith') {
-        return { ok: false, error: 'not-monolith' };
-    }
-
-    if (!UPLOADS_DIR) {
-        return { ok: false, error: 'no_user' };
-    }
-
-    Object.entries(raw.images || {}).forEach(([f, b64]) => {
-  try {
-    const name = path.basename(String(f || ''));
-    if (!name) return;
-
-    const dest = path.resolve(UPLOADS_DIR, name);
-    const base = path.resolve(UPLOADS_DIR);
-
-    if (dest !== base && !dest.startsWith(base + path.sep)) return;
-
-    fs.writeFileSync(dest, Buffer.from(b64, 'base64'));
-  } catch (e) {}
-});
-
-    try {
-  db.transaction(() => {
-    db.run('DELETE FROM categories');
-    db.run('DELETE FROM notes');
-    db.run('DELETE FROM tasks');
-
-    FIN_DELETE_ORDER.forEach((t) => {
-      db.run(`DELETE FROM ${t}`);
-    });
-
-    (raw.categories || []).forEach((r) => {
-      db.run(
-        'INSERT OR IGNORE INTO categories (id,name,icon,parent_id,is_system,color) VALUES (?,?,?,?,?,?)',
-        [
-          r.id,
-          r.name,
-          r.icon || '📁',
-          r.parent_id || null,
-          r.is_system ? 1 : 0,
-          r.color || null
-        ]
-      );
-    });
-
-    (raw.notes || []).forEach((r) => {
-      db.run(
-        'INSERT OR IGNORE INTO notes (id,title,content,category_id,icon,color,pinned,cover,cover_x,cover_y,deleted,trash_from,note_desc) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [
-          r.id,
-          r.title,
-          r.content || '',
-          r.category_id || null,
-          r.icon || '📄',
-          r.color || '#3498db',
-          r.pinned ? 1 : 0,
-          r.cover || null,
-          r.cover_x ?? 50,
-          r.cover_y ?? 50,
-          r.deleted ? 1 : 0,
-          r.trash_from || null,
-          r.note_desc || null
-        ]
-      );
-    });
-
-    (raw.tasks || []).forEach((r) => {
-      db.run(
-        'INSERT OR IGNORE INTO tasks (id,title,date,"start","end","desc",color,remind,done) VALUES (?,?,?,?,?,?,?,?,?)',
-        [
-          r.id,
-          r.title,
-          r.date,
-          r.start,
-          r.end || null,
-          r.desc || null,
-          r.color || '#e74c3c',
-          r.remind ?? 10,
-          r.done ? 1 : 0
-        ]
-      );
-    });
-
-    finImportFinance(raw.finance);
-  });
-
-  persist();
-  return { ok: true };
-} catch (e) {
-  console.error('[Import Data Error]', e);
-  throw e;
-}
-});
     ipcMain.handle('show-context-menu', async (event, args) => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
         const { type, id, isSystem, isPinned } = args || {};
@@ -4508,51 +4106,33 @@ ipcMain.on('register-shortcuts', () => {
     try { registerShortcuts(); } catch (e) { logCrash(e); }
 });
 // === НАПОМИНАНИЯ / REMINDERS ===
-const notifiedTasks = new Set();
-function startReminderSystem() {
-  setInterval(() => {
-    try {
-      if (!db) return;
-
-      const now = new Date();
-      const todayStr = dateStr(now);
-      const nowMinutes = now.getHours() * 60 + now.getMinutes();
-
-      allRows('SELECT * FROM tasks WHERE date = ?', [todayStr]).forEach((t) => {
-        const remind = t.remind || 0;
-
-        if (!remind || t.done === 1 || !t.start) return;
-
-        const parts = String(t.start || '0:0').split(':').map(Number);
-        const taskMinutes = (parts[0] || 0) * 60 + (parts[1] || 0);
-        const diff = taskMinutes - nowMinutes;
-
-        if (diff >= 0 && diff <= remind && !notifiedTasks.has(t.id)) {
-          notifiedTasks.add(t.id);
-
-          console.log('[Reminder] fired:', t.title);
-
-          if (Notification.isSupported()) {
+// Планировщик хранит интервал и ключи отправленных уведомлений;
+// task-upsert/task-delete/tasks-bulk-upsert сбрасывают ключи изменённых задач.
+const reminderScheduler = createReminderScheduler({
+    intervalMs: 15000,
+    getTasks: (dateStrValue) => allRows('SELECT * FROM tasks WHERE date = ?', [dateStrValue]),
+    notify: (task, diff) => {
+        console.log('[Reminder] fired:', task.title);
+        if (Notification.isSupported()) {
             const n = new Notification({
-              title: '⏰ Monolith: скоро задача',
-              body: `${t.title} в ${t.start} (через ${diff} мин)`
+                title: '⏰ Monolith: скоро задача',
+                body: `${task.title} в ${task.start} (через ${diff} мин)`
             });
 
             n.on('click', () => {
-              if (mainWindow) {
-                mainWindow.show();
-                mainWindow.focus();
-              }
+                if (mainWindow) {
+                    mainWindow.show();
+                    mainWindow.focus();
+                }
             });
 
             n.show();
-          }
         }
-      });
-    } catch (e) {
-      console.error('[Reminder Error]', e);
-    }
-  }, 15000);
+    },
+    log: console,
+});
+function startReminderSystem() {
+    reminderScheduler.start();
 }
 
 // === MONOLITH 2.0: ПОГОДА (Open-Meteo, без ключей) ===
@@ -4722,11 +4302,26 @@ app.whenReady().then(() => {
     
     // Инициализируем пути и базу данных при запуске
     setAppPaths();
+    let startupDbError = null;
     try {
         initDatabase();
         console.log('✅ База данных успешно инициализирована при старте');
     } catch (e) {
+        startupDbError = e;
         console.error('❌ Ошибка инициализации БД при старте:', e);
+    }
+    if (startupDbError) {
+        const detail = startupDbError && startupDbError.message
+            ? String(startupDbError.message).slice(0, 500)
+            : 'Неизвестная ошибка';
+        try {
+            dialog.showErrorBox(
+                'Monolith: ошибка базы данных',
+                `Не удалось инициализировать базу данных.\n${detail}\n\nЗапуск остановлен, данные не изменены.`
+            );
+        } catch (_) {}
+        app.quit();
+        return;
     }
 
     setupIPC();
@@ -4754,6 +4349,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   clearInterval(backupTimer);
+  try { reminderScheduler.stop(); } catch (e) { logCrash(e); }
   try { if (db) persist(); } catch (e) {}
   try { if (db) db.close(); } catch (e) {}
 });

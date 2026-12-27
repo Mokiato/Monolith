@@ -1,4 +1,6 @@
 import { initFinanceDashboard } from './js/features/finance-dashboard';
+import { getNavPills } from './js/navigation';
+import { sameTaskId } from './js/features/task-utils';
 document.addEventListener('DOMContentLoaded', () => {
     // ==========================================
     // 0. ELECTRON DETECTION & API BRIDGE
@@ -77,7 +79,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 case 'copy-task': openTaskCopyModal(id); break;
                 case 'delete-task': {
                     if (await confirmDialog('Удалить эту задачу?')) {
-                        setTasks(getTasks().filter(t => t.id !== id));
+                        setTasks(getTasks().filter(t => !sameTaskId(t.id, id)));
                         await saveTasksToServer();
                         renderCalendar();
                     }
@@ -186,31 +188,40 @@ document.addEventListener('DOMContentLoaded', () => {
     applySeasonalLogo();
     // MONOLITH 2.0: клик по логотипу — на Главный экран
     document.querySelector('.top-bar-left h1')?.addEventListener('click', () => {
-        const btn = document.querySelector('.nav-btn[data-tab="home"]');
-        if (btn) btn.click();
+        navigateToTab('home');
     });
     // --- ЭКСПОРТ / ИМПОРТ ДАННЫХ ---
     document.getElementById('exportDataBtn')?.addEventListener('click', async () => {
-        const res = await api.exportData();
-        if (res && res.ok) { showToast('Данные экспортированы в файл ✅'); track('export_clicked'); }
+        try {
+            const res = await api.exportData();
+            if (res && res.ok) { showToast('Данные экспортированы в файл ✅'); track('export_clicked'); }
+            else if (res && !res.canceled) { showToast('Не удалось экспортировать данные ❌', true); }
+        } catch (e) {
+            showToast('Не удалось экспортировать данные ❌', true);
+        }
     });
     document.getElementById('importDataBtn')?.addEventListener('click', async () => {
         if (!(await confirmDialog('Импорт ЗАМЕНИТ текущие данные данными из файла резервной копии. Продолжить?'))) return;
-        const res = await api.importData();
-        if (res && res.ok) {
-            showToast('Данные импортированы ✅');
-            isDataLoaded = false;
-            loadData();
-        } else if (res && res.error === 'not-monolith') {
-            showToast('Выбранный файл не является резервной копией Monolith ❌', true);
+        try {
+            const res = await api.importData();
+            if (res && res.ok) {
+                showToast('Данные импортированы ✅');
+                isDataLoaded = false;
+                loadData();
+            } else if (res && res.error === 'not-monolith') {
+                showToast('Выбранный файл не является резервной копией Monolith ❌', true);
+            } else if (res && !res.canceled) {
+                showToast('Не удалось импортировать данные ❌', true);
+            }
+        } catch (e) {
+            showToast('Не удалось импортировать данные ❌', true);
         }
     });
 
     // ==========================================
     // 2. ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК
     // ==========================================
-    const navBtns = document.querySelectorAll('.nav-btn');
-    const topNavPills = document.querySelectorAll('.nav-pill');
+    const topNavPills = getNavPills();
     const workHome = document.getElementById('work-home');
     const workNotes = document.getElementById('work-notes');
     const workCalendar = document.getElementById('work-calendar');
@@ -249,10 +260,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (workLearning) workLearning.classList.toggle('hidden', tab !== 'learning');
     }
 
-    // Единая точка переключения вкладок для верхней навигации и (если есть) боковых кнопок.
+    // Единая точка переключения вкладок для верхней навигации и внутренних переходов.
     function activateTab(tab) {
         if (!tab) return;
-        navBtns.forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
         topNavPills.forEach(b => b.classList.toggle('active', b.getAttribute('data-nav') === tab));
         showWorkView(tab);
 
@@ -272,6 +282,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // Единый helper переходов: логотип, ярлыки, верхние пилюли, wiki-ссылки, доски и обучение.
+    function navigateToTab(tab) {
+        if (!tab) return false;
+        activateTab(tab);
+        return true;
+    }
+
     // MONOLITH 2.0: PNG-иконки ярлыков (src/assets/home/*.png)
     document.querySelectorAll('.home-shortcut').forEach(el => {
         const ico = el.querySelector('.hs-ico');
@@ -284,27 +301,15 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     document.querySelectorAll('.home-shortcut').forEach(el => {
         el.addEventListener('click', () => {
-            const btn = document.querySelector('.nav-btn[data-tab="' + el.dataset.goto + '"]');
-            if (btn) btn.click();
-            else activateTab(el.dataset.goto);
+            navigateToTab(el.dataset.goto);
         });
     });
 
-    navBtns.forEach(btn => {
-        btn.addEventListener('click', () => {
-            activateTab(btn.dataset.tab);
-        });
-    });
-
-    // Верхние iOS-пилюли: если в DOM есть скрытая боковая кнопка — используем её,
-    // иначе переключаем вкладку напрямую через ту же activateTab().
+    // Верхние iOS-пилюли — фактическая разметка .nav-pill[data-nav].
     topNavPills.forEach(btn => {
         btn.addEventListener('click', () => {
             const tab = btn.getAttribute('data-nav');
-            if (!tab) return;
-            const sidebarBtn = document.querySelector(`.nav-btn[data-tab="${tab}"]`);
-            if (sidebarBtn) sidebarBtn.click();
-            else activateTab(tab);
+            if (tab) navigateToTab(tab);
         });
     });
 
@@ -318,6 +323,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let data = store.get().data;
     let isDataLoaded = false;
+    let loadDataInFlight = false;
+    let loadDataPromise = null;
 
     // --- A3a: задачи живут в store, доступ только через помощницы ---
     function getTasks() { return store.get().tasks; }
@@ -398,7 +405,11 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // --- МОДУЛЬ БЫСТРОЙ ЗАМЕТКИ (Ctrl+Alt+N) ---
-    var quickNoteBridge = window.__initQuickNote({ saveNotes: saveNotesToServer, track: track });
+    var quickNoteBridge = window.__initQuickNote({
+        saveNotes: saveNotesToServer,
+        track: track,
+        isDataReady: () => isDataLoaded,
+    });
     if (isElectron && window.electronAPI && window.electronAPI.onShortcut) {
         window.electronAPI.onShortcut('shortcut-quick-note', () => quickNoteBridge.openQuickNote());
     }
@@ -431,8 +442,7 @@ document.addEventListener('DOMContentLoaded', () => {
         console.error('Ошибка инициализации финансового дашборда:', e);
     }
     window.__openNoteFromBoard = (id) => {
-        const notesBtn = document.querySelector('.nav-btn[data-tab="notes"]');
-        if (notesBtn) notesBtn.click();
+        navigateToTab('notes');
         openNoteEditor(id);
     };
     window.__openLearningEntity = (targetType, targetId) => {
@@ -442,7 +452,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const notes = Array.isArray(data && data.notes) ? data.notes : [];
             const note = notes.find(n => String(n.id) === id && !n.deleted);
             if (!note) return false;
-            activateTab('notes');
+            navigateToTab('notes');
             openNoteEditor(note.id);
             return true;
         }
@@ -450,15 +460,14 @@ document.addEventListener('DOMContentLoaded', () => {
             const tasks = getTasks();
             const task = (Array.isArray(tasks) ? tasks : []).find(t => String(t.id) === id);
             if (!task) return false;
-            activateTab('calendar');
+            navigateToTab('calendar');
             openTaskView(task.id);
             return true;
         }
         return false;
     };
     window.__openBoardFromNote = (id) => {
-        const boardBtn = document.querySelector('.nav-btn[data-tab="board"]');
-        if (boardBtn) boardBtn.click();
+        navigateToTab('board');
         boardBridge.openBoard(String(id));
     };
 
@@ -472,54 +481,69 @@ document.addEventListener('DOMContentLoaded', () => {
     // 4. ЗАГРУЗКА И СОХРАНЕНИЕ
     // ==========================================
     async function loadData() {
-        try {
-            const serverData = await api.getNotes();
-            if (serverData && typeof serverData === 'object' && serverData.categories) {
-                data = serverData;
-                store.set({ data: data });
-            }
-            // 8c: снимок до миграции — первый сейв не тронет неизменённые строки
-            lastNotesSnap = snapRows(data.notes);
-            lastCatsSnap = snapRows(data.categories);
-
-            const serverTasks = await api.getTasks();
-            if (Array.isArray(serverTasks)) setTasks(serverTasks);
-
-            const hasUncategorized = data.categories.some(c => c.name === 'Без категории' && !c.parentId);
-            if (!hasUncategorized) {
-                data.categories.push({ id: 'system_uncategorized', name: 'Без категории', icon: '📂', parentId: null, isSystem: true });
-            }
-                        const hasTemplates = data.categories.some(c => c.id === 'system_templates');
-            if (!hasTemplates) {
-                data.categories.push({ id: 'system_templates', name: 'Шаблоны', icon: '📑', parentId: null, isSystem: true });
-            }
-
-            let migrated = false;
-            // Категории-сироты (родитель удалён) возвращаем в корень, чтобы они были видны в меню
-            data.categories.forEach(c => {
-                if (c.parentId && c.parentId !== c.id && !data.categories.some(p => p.id === c.parentId)) {
-                    c.parentId = null;
-                    migrated = true;
-                }
-            });
-            data.notes.forEach(n => {
-                if (!n.categoryId || !data.categories.some(c => c.id === n.categoryId)) {
-                    n.categoryId = 'system_uncategorized';
-                    migrated = true;
-                }
-            });
-            if (migrated || !hasUncategorized) await saveNotesToServer();
-
-            isDataLoaded = true;
-            notesBridge.showInitialView();
-            syncKanbanTasks();
-            renderCalendar();
-            renderHomeTasks();
-            if (workExtensions) workExtensions.classList.add('hidden');
-        } catch (error) {
-            console.error("Ошибка загрузки данных:", error);
-            if (!isElectron) setTimeout(loadData, 3000);
+        // Защита от повторных параллельных вызовов при старте
+        if (loadDataInFlight) {
+            return loadDataPromise;
         }
+        loadDataInFlight = true;
+        loadDataPromise = (async () => {
+            try {
+                const serverData = await api.getNotes();
+                if (serverData && typeof serverData === 'object' && serverData.categories) {
+                    data = serverData;
+                    store.set({ data: data });
+                }
+                // 8c: снимок до миграции — первый сейв не тронет неизменённые строки
+                lastNotesSnap = snapRows(data.notes);
+                lastCatsSnap = snapRows(data.categories);
+
+                const serverTasks = await api.getTasks();
+                if (Array.isArray(serverTasks)) setTasks(serverTasks);
+
+                const hasUncategorized = data.categories.some(c => c.name === 'Без категории' && !c.parentId);
+                if (!hasUncategorized) {
+                    data.categories.push({ id: 'system_uncategorized', name: 'Без категории', icon: '📂', parentId: null, isSystem: true });
+                }
+                                const hasTemplates = data.categories.some(c => c.id === 'system_templates');
+                if (!hasTemplates) {
+                    data.categories.push({ id: 'system_templates', name: 'Шаблоны', icon: '📑', parentId: null, isSystem: true });
+                }
+
+                let migrated = false;
+                // Категории-сироты (родитель удалён) возвращаем в корень, чтобы они были видны в меню
+                data.categories.forEach(c => {
+                    if (c.parentId && c.parentId !== c.id && !data.categories.some(p => p.id === c.parentId)) {
+                        c.parentId = null;
+                        migrated = true;
+                    }
+                });
+                data.notes.forEach(n => {
+                    if (!n.categoryId || !data.categories.some(c => c.id === n.categoryId)) {
+                        n.categoryId = 'system_uncategorized';
+                        migrated = true;
+                    }
+                });
+                // Не сохраняем пустое состояние при первоначальной загрузке.
+                // Системные категории добавляются только если их нет — это инициализация, а не замена данных.
+                if ((migrated || !hasUncategorized) && (data.notes.length > 0 || data.categories.length > 0)) {
+                    await saveNotesToServer();
+                }
+
+                isDataLoaded = true;
+                notesBridge.showInitialView();
+                syncKanbanTasks();
+                renderCalendar();
+                renderHomeTasks();
+                if (workExtensions) workExtensions.classList.add('hidden');
+            } catch (error) {
+                console.error("Ошибка загрузки данных:", error);
+                if (!isElectron) setTimeout(loadData, 3000);
+            } finally {
+                loadDataInFlight = false;
+                loadDataPromise = null;
+            }
+        })();
+        return loadDataPromise;
     }
 
     // MONOLITH 2.0 (8c): точечные сохранения вместо полной перезаписи.
@@ -621,6 +645,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // ==========================================
     // 13. ЗАПУСК
     // ==========================================
+    // Загружаем данные после инициализации всех мостов и обработчиков IPC.
+    loadData();
+
         // --- ЭКСПОРТ ВСЕХ ЗАМЕТОК В MARKDOWN ---
     document.getElementById('exportMdAllBtn').onclick = async () => {
         const d = store.get().data;
@@ -908,10 +935,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const en = (localStorage.getItem('monolith_lang') || 'ru') === 'en';
         const T = (ru, eng) => en ? eng : ru;
         const map = [
-            ['.nav-btn[data-tab="notes"] .nav-lbl', 'Записки', 'Notes'],
-            ['.nav-btn[data-tab="calendar"] .nav-lbl', 'Календарь', 'Calendar'],
-            ['.nav-btn[data-tab="board"] .nav-lbl', 'Доска', 'Board'],
-            ['.nav-btn[data-tab="extensions"] .nav-lbl', 'Дополнения', 'Extensions'],
+            ['.nav-pill[data-nav="home"]', 'Домой', 'Home'],
+            ['.nav-pill[data-nav="finance"]', 'Финансы', 'Finance'],
+            ['.nav-pill[data-nav="calendar"]', 'Задачи', 'Tasks'],
+            ['.nav-pill[data-nav="board"]', 'Проекты', 'Projects'],
+            ['.nav-pill[data-nav="notes"]', 'Заметки', 'Notes'],
+            ['.nav-pill[data-nav="learning"]', 'Обучение', 'Learning'],
             ['.categories-header > span', 'Категории', 'Categories'],
             ['.tags-header > span', 'Теги', 'Tags'],
             ['#globalSearch', '🔍 Поиск по всем заметкам...', '🔍 Search all notes...', 'placeholder'],
@@ -1759,8 +1788,7 @@ document.addEventListener('DOMContentLoaded', () => {
             downPos = null;
             downId = null;
             if (dist > 4) return; // это было перетаскивание — не открываем
-            const notesBtn = document.querySelector('.nav-btn[data-tab="notes"]');
-            if (notesBtn) notesBtn.click();
+            navigateToTab('notes');
             openNoteEditor(id);
             setTimeout(() => {
                 const ed = document.getElementById('noteEditorView');

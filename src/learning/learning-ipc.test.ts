@@ -266,11 +266,11 @@ describe('IPC обучения: регистрация и миграция', () 
         );
 
         const status: any = await ipc.invoke(LEARNING_CHANNELS.migrationStatus);
-        expect(status).toBe(migrationState);
+        expect(status).toEqual({ ok: true, ...migrationState });
 
         const retried: any = await ipc.invoke(LEARNING_CHANNELS.retryMigration);
         expect(retryCount).toBe(1);
-        expect(retried).toBe(migrationState);
+        expect(retried).toEqual({ ok: true, ...migrationState });
         expect(retried.state).toBe('completed');
     });
 

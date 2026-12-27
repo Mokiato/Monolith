@@ -11,6 +11,7 @@ import {
     runLearnNowMigration,
     ensureMigrationSchema,
     clearLearningGraph,
+    getMigrationMarker,
 } from './learnnow-migration';
 
 // Валидный PNG 1x1 (68 байт).
@@ -540,6 +541,25 @@ describe('миграция LearnNow', () => {
         expect(count(db, 'attachments')).toBe(0);
         expect(count(db, 'learning_migrations')).toBe(0);
         expect(listFiles(uploads)).toEqual([]);
+    });
+
+    it('отличает пустой details_json от повреждённого JSON в маркере миграции', () => {
+        ensureMigrationSchema(db);
+        db.run(
+            `INSERT INTO learning_migrations
+                (name, status, source_kind, source_file, source_sha256, source_size, completed_at, details_json)
+             VALUES ('learnnow', 'completed', 'seed', 'roadmap.json', 'hash', 1, ?, ?)`,
+            [FIXED_NOW, '']
+        );
+
+        const empty = getMigrationMarker(db) as any;
+        expect(empty.details).toEqual({});
+        expect('detailsCorrupted' in empty).toBe(false);
+
+        db.run("UPDATE learning_migrations SET details_json = ? WHERE name = 'learnnow'", ['{"broken":']);
+        const corrupted = getMigrationMarker(db) as any;
+        expect(corrupted.details).toEqual({});
+        expect(corrupted.detailsCorrupted).toBe(true);
     });
 
     it('возвращает no_source, если нет ни пользовательских данных, ни сида', async () => {

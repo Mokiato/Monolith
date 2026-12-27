@@ -1,7 +1,24 @@
 ﻿import { formatDate } from '../utils';
-import { confirmDialog } from '../ui.js';
-import { escapeHtml } from '../escape';
+import { confirmDialog, showToast } from '../ui.js';
+import { escapeHtml, escapeAttr } from '../escape';
 import type { Task } from '../types';
+import {
+    sameTaskId,
+    newTaskId,
+    safeTaskColor,
+    validateTaskInput,
+    parseTaskTime,
+    isRealTaskDate,
+    isTaskOverdue,
+} from './task-utils';
+
+const TASK_VALIDATION_MESSAGES: Record<string, string> = {
+    title_required: 'Введите название задачи',
+    invalid_date: 'Некорректная дата задачи',
+    invalid_start_time: 'Некорректное время начала',
+    invalid_end_time: 'Некорректное время окончания',
+    end_before_start: 'Время окончания раньше времени начала',
+};
 
 export interface CalendarDeps {
     getTasks: () => Task[];
@@ -92,25 +109,39 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
 
     taskForm.onsubmit = async (e) => {
         e.preventDefault();
-        const title = (document.getElementById('taskTitle') as HTMLInputElement).value;
-        const date = (document.getElementById('taskDate') as HTMLInputElement).value || selectedDayDateStr;
+        const rawTitle = (document.getElementById('taskTitle') as HTMLInputElement).value;
+        const rawDate = (document.getElementById('taskDate') as HTMLInputElement).value || selectedDayDateStr;
         const hasTime = taskHasTime.checked;
-        const start = hasTime ? (document.getElementById('taskStart') as HTMLInputElement).value : '';
-        const end = hasTime ? (document.getElementById('taskEnd') as HTMLInputElement).value : '';
-        const desc = (document.getElementById('taskDesc') as HTMLInputElement).value;
+        const rawStart = hasTime ? (document.getElementById('taskStart') as HTMLInputElement).value : '';
+        const rawEnd = hasTime ? (document.getElementById('taskEnd') as HTMLInputElement).value : '';
+        const rawDesc = (document.getElementById('taskDesc') as HTMLInputElement).value;
         const colorEl = document.querySelector('input[name="taskColor"]:checked') as HTMLInputElement | null;
-        const color = colorEl ? colorEl.value : '#e74c3c';
-        const remind = parseInt((document.getElementById('taskRemind') as HTMLInputElement).value) || 0;
-        if (!title || (hasTime && !start)) return;
+        const rawColor = colorEl ? colorEl.value : '#e74c3c';
+        const rawRemind = (document.getElementById('taskRemind') as HTMLInputElement).value;
+        const validated = validateTaskInput({
+            title: rawTitle,
+            date: rawDate,
+            start: rawStart,
+            end: rawEnd,
+            desc: rawDesc,
+            color: rawColor,
+            remind: rawRemind,
+            hasTime,
+        });
+        if (!validated.ok) {
+            showToast(TASK_VALIDATION_MESSAGES[validated.error] || 'Проверьте данные задачи', true);
+            return;
+        }
+        const { title, date, start, end, desc, color, remind } = validated.value;
 
         const tasks = getTasks();
-        const editId = modal.dataset.editId ? Number(modal.dataset.editId) : null;
+        const editId = modal.dataset.editId ? modal.dataset.editId : null;
 
         if (editId !== null) {
-            const index = tasks.findIndex(t => t.id === editId);
+            const index = tasks.findIndex(t => sameTaskId(t.id, editId));
             if (index !== -1) tasks[index] = { ...tasks[index], title, date, start, end, desc, color, remind };
         } else {
-            tasks.push({ id: Date.now(), date, title, start, end, desc, color, remind });
+            tasks.push({ id: newTaskId(), date, title, start, end, desc, color, remind });
         }
 
         await saveTasks();
@@ -120,20 +151,23 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
 
     // --- ПРОСМОТР ЗАДАЧИ ---
     function openTaskView(taskId: number | string) {
-        const task = getTasks().find(t => t.id === taskId);
+        const id = String(taskId);
+        const task = getTasks().find(t => sameTaskId(t.id, id));
         if (!task) return;
         taskViewTitle.textContent = task.title;
-        tvTime.textContent = `${task.start} - ${task.end || '...'}`;
+        tvTime.textContent = task.start
+            ? `${task.start}${task.end ? ` - ${task.end}` : ''}`
+            : 'Весь день';
         tvDesc.textContent = task.desc || 'Без описания';
-        taskViewModal.dataset.viewId = String(taskId);
+        taskViewModal.dataset.viewId = id;
         taskViewModal.classList.remove('hidden');
     }
 
     closeViewModal.onclick = () => taskViewModal.classList.add('hidden');
 
     taskViewEditBtn.onclick = () => {
-        const id = Number(taskViewModal.dataset.viewId);
-        const task = getTasks().find(t => t.id === id);
+        const id = taskViewModal.dataset.viewId || '';
+        const task = getTasks().find(t => sameTaskId(t.id, id));
         if (task) {
             taskViewModal.classList.add('hidden');
             openTaskModal(task, task.id);
@@ -141,9 +175,9 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
     };
 
     taskViewDeleteBtn.onclick = async () => {
-        const id = Number(taskViewModal.dataset.viewId);
+        const id = taskViewModal.dataset.viewId || '';
         if (await confirmDialog('Удалить эту задачу?')) {
-            setTasks(getTasks().filter(t => t.id !== id));
+            setTasks(getTasks().filter(t => !sameTaskId(t.id, id)));
             await saveTasks();
             taskViewModal.classList.add('hidden');
             renderCalendar();
@@ -152,7 +186,7 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
 
     // --- КОПИРОВАНИЕ ЗАДАЧИ (из контекстного меню) ---
     function openTaskCopyModal(taskId: number | string) {
-        const src = getTasks().find(t => t.id === taskId);
+        const src = getTasks().find(t => sameTaskId(t.id, taskId));
         if (!src) return;
         openTaskModal(src, null);
     }
@@ -162,7 +196,7 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
     function attachTaskDrag(el: HTMLElement, taskId: number | string) {
         el.draggable = true;
         el.addEventListener('dragstart', (e) => {
-            draggedTaskId = taskId;
+            draggedTaskId = String(taskId);
             el.classList.add('dragging-task');
             if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(taskId)); }
         });
@@ -182,9 +216,9 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
         dayEl.addEventListener('drop', async (e) => {
             e.preventDefault();
             dayEl.classList.remove('day-drop-target');
-            if (draggedTaskId === null) return;
+            if (draggedTaskId === null || !isRealTaskDate(dateStr)) return;
             const tasks = getTasks();
-            const task = tasks.find(t => t.id === draggedTaskId);
+            const task = tasks.find(t => sameTaskId(t.id, draggedTaskId));
             if (!task || task.date === dateStr) return;
             task.date = dateStr;
             await saveTasks();
@@ -281,7 +315,8 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
                 taskDots.style.cssText = 'display:flex; gap:3px; margin-top:5px;';
                 dayTasks.forEach(t => {
                     const dot = document.createElement('div');
-                    dot.style.cssText = `width:8px; height:8px; border-radius:50%; background:${t.color};`;
+                    dot.style.cssText = 'width:8px; height:8px; border-radius:50%;';
+                    dot.style.background = safeTaskColor(t.color);
                     taskDots.appendChild(dot);
                 });
                 div.appendChild(taskDots);
@@ -317,17 +352,14 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
         dayTasks.forEach(task => {
             if (!task.start) return;
             const start = task.start;
+            const totalMinutes = parseTaskTime(start);
+            if (totalMinutes === null) return;
             const el = document.createElement('div');
             el.className = 'timeline-task';
-            el.style.backgroundColor = task.color;
+            el.style.backgroundColor = safeTaskColor(task.color);
             el.textContent = `${start} ${task.title}`;
-            const [h, m] = start.split(':').map(Number);
-            const totalMinutes = (h * 60) + m;
-            let durationMin = 60;
-            if (task.end) {
-                const [eh, em] = task.end.split(':').map(Number);
-                durationMin = (eh * 60 + em) - totalMinutes;
-            }
+            const endMinutes = parseTaskTime(task.end);
+            const durationMin = endMinutes !== null && endMinutes > totalMinutes ? endMinutes - totalMinutes : 60;
             el.style.left = `${(totalMinutes / (24 * 60)) * 100}%`;
             el.style.width = `${Math.max((durationMin / (24 * 60)) * 100, 2)}%`;
 
@@ -349,12 +381,9 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
             dayTasks.forEach(task => {
                 const item = document.createElement('div');
                 item.className = 'task-list-item';
-                item.style.borderLeftColor = task.color;
+                item.style.borderLeftColor = safeTaskColor(task.color);
 
-                const nowD = new Date();
-                const todayStrNow = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}-${String(nowD.getDate()).padStart(2, '0')}`;
-                const [th, tm] = String(task.start || '0:0').split(':').map(Number);
-                const isOverdue = !!task.start && !task.done && task.date === todayStrNow && (th * 60 + (tm || 0)) < nowD.getHours() * 60 + nowD.getMinutes();
+                const isOverdue = isTaskOverdue(task, new Date());
 
                 if (task.done) item.classList.add('done');
                 if (isOverdue) item.classList.add('overdue');
@@ -371,7 +400,7 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
                         </span>
                     </div>
                     
-                    <button class="task-del-btn" data-id="${task.id}">✕</button>
+                    <button class="task-del-btn" data-id="${escapeAttr(String(task.id))}">✕</button>
                 `;
 
                 item.querySelector('.task-done-cb')!.addEventListener('change', async (e) => {
@@ -405,7 +434,7 @@ export function initCalendar({ getTasks, setTasks, saveTasks, isElectron, track 
                 const delBtn = item.querySelector('.task-del-btn');
                 delBtn!.addEventListener('click', async (e) => {
                     e.stopPropagation();
-                    setTasks(getTasks().filter(t => t.id !== task.id));
+                    setTasks(getTasks().filter(t => !sameTaskId(t.id, task.id)));
                     await saveTasks();
                     renderCalendar();
                 });

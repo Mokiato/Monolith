@@ -4,6 +4,9 @@ import { buildIconPicker, sizedSpan } from '../utils';
 import type { Board, BoardItem, BoardItemType } from '../types';
 import { escapeAttr, escapeHtml } from '../escape';
 import { sanitizeNoteHtml } from '../sanitize';
+import { safeColor } from '../safe-color';
+import { createBoardSaveScheduler } from './board-save';
+import { createBoardHistory } from './board-history';
 export interface BoardDeps {
     isElectron: boolean;
     track: (event: string, payload?: string) => void;
@@ -51,10 +54,19 @@ export function initBoard(deps: BoardDeps): BoardApi {
     }
 
     function onTabBoard() {
-        boardCanvasView.classList.add('hidden');
-        document.getElementById('boardKanbanView')!.classList.add('hidden');
-        boardsListView.classList.remove('hidden');
-        loadBoards();
+        void (async () => {
+            if (currentBoard) {
+                const ok = await boardSave.flush();
+                if (!ok) return;
+            }
+            currentBoard = null;
+            items = [];
+            boardHistory.clear();
+            boardCanvasView.classList.add('hidden');
+            document.getElementById('boardKanbanView')!.classList.add('hidden');
+            boardsListView.classList.remove('hidden');
+            loadBoards();
+        })();
     }
 
     function renderBoardsList() {
@@ -68,9 +80,11 @@ export function initBoard(deps: BoardDeps): BoardApi {
         visible.forEach(b => {
             const el = document.createElement('div');
             el.className = 'board-card';
-            el.style.borderLeftColor = b.color;
+            const rawColor = safeColor(b.color, '#3b82f6');
+            const cardColor = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#3b82f6';
+            el.style.borderLeftColor = cardColor;
             el.innerHTML = `
-                <div class="board-card-icon" style="background:${escapeAttr(b.color)}22;">${escapeHtml(b.icon)}</div>
+                <div class="board-card-icon" style="background:${cardColor}22;">${escapeHtml(b.icon)}</div>
                 <div class="board-card-info">
                     <div class="board-card-name">${escapeHtml(b.name)}</div>                    <div class="board-card-sub">${(b as any).kind === 'kanban' ? '📋 Канбан' : '🎨 Холст'}</div>
                 </div>
@@ -132,7 +146,26 @@ export function initBoard(deps: BoardDeps): BoardApi {
     }
 
     const view = { x: 0, y: 0, zoom: 1 };
-    let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    const boardHistory = createBoardHistory(50);
+    const boardSave = createBoardSaveScheduler({
+        delayMs: 800,
+        save: async () => {
+            if (!currentBoard) return;
+            const res = await window.electronAPI.saveBoard({
+                boardId: currentBoard.id,
+                items,
+                view: { x: view.x, y: view.y, zoom: view.zoom }
+            });
+            if (res && (res.success === false || res.ok === false)) {
+                throw new Error((res && res.error) || 'save_board_failed');
+            }
+        },
+        onSaved: () => { if (deps.onBoardSaved) deps.onBoardSaved(); },
+        onError: (err: unknown) => {
+            console.error('[saveBoard]', err);
+            try { showToast('Не удалось сохранить доску', true); } catch (_) {}
+        }
+    });
 
     function applyView() {
         canvas.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
@@ -182,14 +215,14 @@ export function initBoard(deps: BoardDeps): BoardApi {
             if (rot0 && it.type !== 'connector') el.style.transform = `rotate(${rot0}deg)`;
             if (selection.has(it.id)) el.classList.add('selected');
             if (it.type === 'sticky') {
-                el.style.background = it.color;
+                el.style.background = safeColor(it.color, '#fbbf24');
                 el.style.display = 'flex';
                 el.style.flexDirection = 'column';
                 const vv = (it as any).valign;
                 el.style.justifyContent = vv === 'mid' ? 'center' : vv === 'bot' ? 'flex-end' : 'flex-start';
                 el.innerHTML = `<div class="board-item-text">${textToHtml(it.text)}</div>`;
             } else if (it.type === 'text') {
-                el.style.color = it.color;
+                el.style.color = safeColor(it.color, '#1f1f1f');
                 el.style.fontSize = (it.fontSize || 16) + 'px';
                 el.innerHTML = `<div class="board-item-text">${textToHtml(it.text)}</div>`;
             } else if (it.type === 'rect' || it.type === 'ellipse') {
@@ -211,9 +244,10 @@ export function initBoard(deps: BoardDeps): BoardApi {
                     : '';
                 el.innerHTML = `<svg width="${it.w}" height="${it.h}" style="overflow:visible;position:absolute;left:0;top:0;"><polygon points="${pts}" fill="${escapeAttr(sc.fill)}" stroke="${escapeAttr(sc.stroke)}" stroke-width="${sw}" stroke-linejoin="round"/>${selOverlay}</svg>${it.text ? `<div class="board-item-text shape-text">${textToHtml(it.text)}</div>` : ''}`;
             } else if (it.type === 'frame') {
-                el.style.border = `2px solid ${it.color}`;
-                el.style.background = it.color + '14';
-                el.innerHTML = `<div class="board-item-text board-frame-title" style="color:${it.color}">${escapeHtml(it.text || 'Фрейм')}</div>`;
+                const c = safeColor(it.color);
+                el.style.border = `2px solid ${c}`;
+                el.style.background = c + '14';
+                el.innerHTML = `<div class="board-item-text board-frame-title" style="color:${c}">${escapeHtml(it.text || 'Фрейм')}</div>`;
             } else if (it.type === 'table') {
                 el.style.background = 'var(--bg-main, #ffffff)';
                 el.style.border = '1px solid var(--border-color)';
@@ -230,19 +264,20 @@ export function initBoard(deps: BoardDeps): BoardApi {
             } else if (it.type === 'image') {
                 el.innerHTML = `<img src="${escapeAttr(it.src || '')}" draggable="false">`;
             } else if (it.type === 'draw') {
-                el.innerHTML = `<svg width="${it.w}" height="${it.h}" viewBox="0 0 ${it.w} ${it.h}" style="overflow:visible;position:absolute;left:0;top:0;"><polyline points="${pairsStr(it.points)}" fill="none" stroke="${escapeAttr(it.color)}" stroke-width="${(it as any).sw || 3}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+                el.innerHTML = `<svg width="${it.w}" height="${it.h}" viewBox="0 0 ${it.w} ${it.h}" style="overflow:visible;position:absolute;left:0;top:0;"><polyline points="${pairsStr(it.points)}" fill="none" stroke="${safeColor(it.color, '#1f1f1f')}" stroke-width="${(it as any).sw || 3}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
             } else if (it.type === 'arrow' || it.type === 'line') {
                 const pts = it.points && it.points.length >= 4 ? it.points : [0, 0, it.w, it.h];
                 const swd = (it as any).sw || 3;
-                let inner = `<polyline points="${pairsStr(pts)}" fill="none" stroke="${escapeAttr(it.color)}" stroke-width="${swd}" stroke-linecap="round" stroke-linejoin="round"/>`;
+                const lineColor = safeColor(it.color, '#1f1f1f');
+                let inner = `<polyline points="${pairsStr(pts)}" fill="none" stroke="${lineColor}" stroke-width="${swd}" stroke-linecap="round" stroke-linejoin="round"/>`;
                 if (it.type === 'arrow') {
                     const n = pts.length;
                     const x2 = pts[n - 2], y2 = pts[n - 1];
                     const px = pts[n - 4], py = pts[n - 3];
                     const ang = Math.atan2(y2 - py, x2 - px);
                     const hl = 14;
-                    inner += `<line x1="${x2}" y1="${y2}" x2="${x2 - hl * Math.cos(ang - 0.45)}" y2="${y2 - hl * Math.sin(ang - 0.45)}" stroke="${escapeAttr(it.color)}" stroke-width="${swd}" stroke-linecap="round"/>`;
-                    inner += `<line x1="${x2}" y1="${y2}" x2="${x2 - hl * Math.cos(ang + 0.45)}" y2="${y2 - hl * Math.sin(ang + 0.45)}" stroke="${escapeAttr(it.color)}" stroke-width="${swd}" stroke-linecap="round"/>`;
+                    inner += `<line x1="${x2}" y1="${y2}" x2="${x2 - hl * Math.cos(ang - 0.45)}" y2="${y2 - hl * Math.sin(ang - 0.45)}" stroke="${lineColor}" stroke-width="${swd}" stroke-linecap="round"/>`;
+                    inner += `<line x1="${x2}" y1="${y2}" x2="${x2 - hl * Math.cos(ang + 0.45)}" y2="${y2 - hl * Math.sin(ang + 0.45)}" stroke="${lineColor}" stroke-width="${swd}" stroke-linecap="round"/>`;
                 }
                 el.innerHTML = `<svg width="${it.w}" height="${it.h}" viewBox="0 0 ${it.w} ${it.h}" style="overflow:visible;position:absolute;left:0;top:0;">${inner}</svg>`;
             } else if (it.type === 'connector') {
@@ -271,12 +306,13 @@ export function initBoard(deps: BoardDeps): BoardApi {
                 el.style.height = '1px';
                 el.style.overflow = 'visible';
                 el.style.pointerEvents = 'auto';
+                const connColor = safeColor(it.color, '#94a3b8');
                 const connLabel = it.text
-                    ? `<text x="${(fx + tx) / 2}" y="${(fy + ty) / 2 - 6}" text-anchor="middle" font-size="12" fill="${escapeAttr(it.color)}" stroke="#000000" stroke-opacity="0.6" stroke-width="3" paint-order="stroke">${escapeHtml(it.text)}</text>`
+                    ? `<text x="${(fx + tx) / 2}" y="${(fy + ty) / 2 - 6}" text-anchor="middle" font-size="12" fill="${connColor}" stroke="#000000" stroke-opacity="0.6" stroke-width="3" paint-order="stroke">${escapeHtml(it.text)}</text>`
                     : '';
                 el.innerHTML = `<svg style="position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;">
                     <path d="M ${fx} ${fy} C ${fx + cx} ${fy + cy}, ${tx - cx} ${ty - cy}, ${tx} ${ty}"
-                          stroke="${escapeAttr(it.color)}" stroke-width="3" fill="none" stroke-linecap="round"/>
+                          stroke="${connColor}" stroke-width="3" fill="none" stroke-linecap="round"/>
                     <path d="M ${fx} ${fy} C ${fx + cx} ${fy + cy}, ${tx - cx} ${ty - cy}, ${tx} ${ty}"
                           stroke="transparent" stroke-width="14" fill="none" class="connector-hitbox"/>
                     ${connLabel}
@@ -361,22 +397,13 @@ export function initBoard(deps: BoardDeps): BoardApi {
         }
     }
 
-    function saveBoardNow(): Promise<void> {
-        if (!currentBoard) return Promise.resolve();
-        return Promise.resolve(window.electronAPI.saveBoard({
-            boardId: currentBoard.id,
-            items,
-            view: { x: view.x, y: view.y, zoom: view.zoom }
-        })).then(() => {}).catch((err: unknown) => {
-            console.error('[saveBoard]', err);
-            try { showToast('Не удалось сохранить доску', true); } catch (_) {}
-        });
+    function saveBoardNow(): Promise<boolean> {
+        return boardSave.saveNow();
     }
     function scheduleSave() {
         cleanupFrames();
         checkCleanSlate();
-        if (saveTimer) clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => { saveBoardNow(); saveTimer = null; if (deps.onBoardSaved) deps.onBoardSaved(); }, 800);
+        boardSave.schedule();
     }
 
     // «Творческий кризис»: было ≥3 стикеров → стало 0
@@ -436,9 +463,11 @@ export function initBoard(deps: BoardDeps): BoardApi {
     document.getElementById('zoomFitBtn')!.onclick = () => { view.x = 0; view.y = 0; view.zoom = 1; applyView(); scheduleSave(); };
 
     async function goBoardsList() {
-        await saveBoardNow();
+        const ok = await boardSave.flush();
+        if (!ok) return;
         currentBoard = null;
         items = [];
+        boardHistory.clear();
         boardCanvasView.classList.add('hidden');
         document.getElementById('boardKanbanView')!.classList.add('hidden');
         boardsListView.classList.remove('hidden');
@@ -453,10 +482,14 @@ export function initBoard(deps: BoardDeps): BoardApi {
         const b = boards.find(x => x.id === boardId);
         if (!b) return;
         if ((b as any).kind !== 'kanban') { showToast('Холсты отключены в Monolith 2.0', true); return; }
+        if (currentBoard) {
+            const ok = await boardSave.flush();
+            if (!ok) return;
+        }
         currentBoard = b;
         const res = await window.electronAPI.getBoardItems(boardId);
         items = res.items || [];
-        undoStack = []; redoStack = [];
+        boardHistory.clear();
         hadStickers = items.filter(i => i.type === 'sticky').length >= 3;
         track('board_day');
         view.x = b.viewX || 0;
@@ -513,7 +546,7 @@ export function initBoard(deps: BoardDeps): BoardApi {
             }
             const sw = (it as any).sw || 3;
             if (it.type === 'sticky') {
-                ctx.fillStyle = it.color || '#fbbf24';
+                ctx.fillStyle = safeColor(it.color, '#fbbf24');
                 ctx.fillRect(it.x, it.y, it.w, it.h);
                 ctx.fillStyle = '#1f1f1f';
                 ctx.font = '14px sans-serif';
@@ -521,7 +554,7 @@ export function initBoard(deps: BoardDeps): BoardApi {
                 const lines = text.split('\n');
                 lines.forEach((line, i) => { ctx.fillText(line, it.x + 10, it.y + 24 + i * 18); });
             } else if (it.type === 'text') {
-                ctx.fillStyle = it.color || '#1f1f1f';
+                ctx.fillStyle = safeColor(it.color, '#1f1f1f');
                 ctx.font = `${it.fontSize || 16}px sans-serif`;
                 ctx.fillText((it.text || '').replace(/<[^>]*>/g, ''), it.x, it.y + (it.fontSize || 16));
             } else if (it.type === 'rect') {
@@ -566,18 +599,18 @@ export function initBoard(deps: BoardDeps): BoardApi {
                 ctx.fill();
                 ctx.stroke();
             } else if (it.type === 'frame') {
-                ctx.strokeStyle = it.color || '#60a5fa';
+                ctx.strokeStyle = safeColor(it.color, '#60a5fa');
                 ctx.lineWidth = 2;
                 ctx.strokeRect(it.x, it.y, it.w, it.h);
-                ctx.fillStyle = it.color || '#60a5fa';
+                ctx.fillStyle = safeColor(it.color, '#60a5fa');
                 ctx.globalAlpha = 0.08;
                 ctx.fillRect(it.x, it.y, it.w, it.h);
                 ctx.globalAlpha = 1;
-                ctx.fillStyle = it.color || '#60a5fa';
+                ctx.fillStyle = safeColor(it.color, '#60a5fa');
                 ctx.font = '14px sans-serif';
                 ctx.fillText(it.text || 'Фрейм', it.x + 10, it.y + 20);
             } else if (it.type === 'draw' && it.points && it.points.length >= 4) {
-                ctx.strokeStyle = it.color || '#1f1f1f';
+                ctx.strokeStyle = safeColor(it.color, '#1f1f1f');
                 ctx.lineWidth = sw;
                 ctx.lineCap = 'round';
                 ctx.lineJoin = 'round';
@@ -589,7 +622,7 @@ export function initBoard(deps: BoardDeps): BoardApi {
                 ctx.stroke();
             } else if ((it.type === 'arrow' || it.type === 'line') && it.points && it.points.length >= 4) {
                 const pts = it.points;
-                ctx.strokeStyle = it.color || '#1f1f1f';
+                ctx.strokeStyle = safeColor(it.color, '#1f1f1f');
                 ctx.lineWidth = sw;
                 ctx.lineCap = 'round';
                 ctx.lineJoin = 'round';
@@ -621,7 +654,7 @@ export function initBoard(deps: BoardDeps): BoardApi {
                     const fx = p1.x, fy = p1.y, tx = p2.x, ty = p2.y;
                     const dx = tx - fx;
                     const cx = Math.abs(dx) * 0.4 * (dx >= 0 ? 1 : -1);
-                    ctx.strokeStyle = it.color || '#94a3b8';
+                    ctx.strokeStyle = safeColor(it.color, '#94a3b8');
                     ctx.lineWidth = 3;
                     ctx.lineCap = 'round';
                     ctx.beginPath();
@@ -906,7 +939,7 @@ export function initBoard(deps: BoardDeps): BoardApi {
             const colEl = document.createElement('div');
             colEl.className = 'kanban-col';
             colEl.dataset.col = col.id;
-            colEl.style.borderTop = `4px solid ${col.color || '#60a5fa'}`;
+            colEl.style.borderTop = `4px solid ${safeColor(col.color, '#60a5fa')}`;
 
             const head = document.createElement('div');
             head.className = 'kanban-col-head';
@@ -1063,9 +1096,10 @@ export function initBoard(deps: BoardDeps): BoardApi {
 
     // Фигуры: контур и заливка храним в color в виде "контур|заливка"
     function shapeColors(it: BoardItem): { stroke: string; fill: string } {
-        const parts = (it.color || '#60a5fa').split('|');
-        const stroke = parts[0] || '#60a5fa';
-        const fill = parts[1] !== undefined ? parts[1] : stroke + '33';
+        const parts = String(it.color || '#60a5fa').split('|');
+        const stroke = safeColor(parts[0] || '#60a5fa', '#60a5fa');
+        const rawFill = parts[1] !== undefined ? parts[1] : stroke + '33';
+        const fill = safeColor(rawFill, stroke);
         return { stroke, fill };
     }
         // Точка на контуре объекта в направлении цели
@@ -1090,7 +1124,8 @@ export function initBoard(deps: BoardDeps): BoardApi {
 
     function setShapeColor(it: BoardItem, kind: 'stroke' | 'fill', val: string) {
         const cur = shapeColors(it);
-        it.color = kind === 'stroke' ? `${val}|${cur.fill}` : `${cur.stroke}|${val}`;
+        const safeVal = safeColor(val, cur[kind]);
+        it.color = kind === 'stroke' ? `${safeVal}|${cur.fill}` : `${cur.stroke}|${safeVal}`;
     }
 
     // Общий габарит набора объектов
@@ -1122,24 +1157,26 @@ export function initBoard(deps: BoardDeps): BoardApi {
         items.forEach(i => { if (i.frameId && !items.some(f => f.id === i.frameId && (f.type === 'frame' || f.type === 'kcol'))) i.frameId = undefined; });
     }
     
-    // --- Undo/Redo: снимки items (до 50 шагов) ---
-    let undoStack: string[] = [];
-    let redoStack: string[] = [];
+    // --- Undo/Redo: снимки items (до 50 шагов), повреждённые снимки пропускаются ---
     function pushHistory() {
-        undoStack.push(JSON.stringify(items));
-        if (undoStack.length > 50) undoStack.shift();
-        redoStack = [];
+        boardHistory.push(items);
     }
     function undo() {
-        if (!undoStack.length) return;
-        redoStack.push(JSON.stringify(items));
-        items = JSON.parse(undoStack.pop()!);
+        const result = boardHistory.undo(items);
+        if (!result.ok) {
+            if (result.corrupted) showToast('История действий повреждена', true);
+            return;
+        }
+        items = result.items;
         selection.clear(); renderItems(); scheduleSave();
     }
     function redo() {
-        if (!redoStack.length) return;
-        undoStack.push(JSON.stringify(items));
-        items = JSON.parse(redoStack.pop()!);
+        const result = boardHistory.redo(items);
+        if (!result.ok) {
+            if (result.corrupted) showToast('История действий повреждена', true);
+            return;
+        }
+        items = result.items;
         selection.clear(); renderItems(); scheduleSave();
     }
 
@@ -1341,7 +1378,9 @@ export function initBoard(deps: BoardDeps): BoardApi {
     }
 
     function startEditing(id: string) {
-        const el = canvas.querySelector(`.board-item[data-id="${id}"] .board-item-text`) as HTMLElement | null;
+        const itemEl = Array.from(canvas.querySelectorAll<HTMLElement>('.board-item'))
+            .find(node => node.dataset.id === id) || null;
+        const el = itemEl ? itemEl.querySelector('.board-item-text') as HTMLElement | null : null;
         if (!el) return;
         editingId = id;
         bbHost = el;
@@ -1349,7 +1388,7 @@ export function initBoard(deps: BoardDeps): BoardApi {
         el.focus();
         el.addEventListener('blur', () => {
             const it = items.find(i => i.id === id);
-            if (it) it.text = el.innerHTML;
+            if (it) it.text = sanitizeNoteHtml(el.innerHTML);
             editingId = null;
             bbHost = null;
             bb.classList.remove('show');
@@ -1863,7 +1902,7 @@ export function initBoard(deps: BoardDeps): BoardApi {
         const it = items.find(i => i.id === itemEl.dataset.id);
         if (!it || it.type !== 'table') return;
         const tmp = document.createElement('div');
-        tmp.innerHTML = it.text;
+        tmp.innerHTML = sanitizeNoteHtml(it.text || '');
         const tbl = tmp.querySelector('table');
         if (!tbl) return;
         if (t.closest('.bt-tbl-addrow')) {
@@ -2025,7 +2064,7 @@ export function initBoard(deps: BoardDeps): BoardApi {
             const target = row ? row.dataset.target : 'color';
             if (target === 'stroke') setShapeColor(it, 'stroke', col);
             else if (target === 'fill') setShapeColor(it, 'fill', col);
-            else it.color = col;
+            else it.color = safeColor(col, it.color);
             hideCtx();
             renderItems();
             scheduleSave();

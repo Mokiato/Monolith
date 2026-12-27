@@ -23,7 +23,7 @@ describe('CSP renderer-а обучения', () => {
         const directives = readCspDirectives();
 
         expect(directives.get('default-src')).toEqual(["'self'"]);
-        expect(directives.get('script-src')).toEqual(["'self'", "'unsafe-inline'"]);
+        expect(directives.get('script-src')).toEqual(["'self'"]);
         expect(directives.get('connect-src')).toEqual(["'none'"]);
 
         const img = directives.get('img-src') || [];
@@ -31,7 +31,8 @@ describe('CSP renderer-а обучения', () => {
         expect(img).toContain("'self'");
         expect(img).toContain('monolith-asset:');
         expect(img).toContain('data:');
-        expect(img).toContain('file:');
+        // file: убран из CSP — локальные файлы не загружаются через img-теги.
+        expect(img).not.toContain('file:');
         // Внешние HTTPS-изображения грузятся только main-процессом после явного
         // действия и сохраняются как monolith-asset: — в CSP их origin не нужен.
         expect(img.some((token) => /^(https?:|\*|blob:)/i.test(token))).toBe(false);

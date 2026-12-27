@@ -88,19 +88,26 @@ function setOwn(obj, key, value) {
     }
 }
 
-function parseJsonObject(value) {
-    if (!value) return {};
+function parseJsonObjectResult(value) {
+    if (value === null || value === undefined) return { value: {}, corrupted: false };
+    if (typeof value === 'string' && value.trim() === '') return { value: {}, corrupted: false };
     try {
-        const parsed = JSON.parse(String(value));
-        return isObject(parsed) ? parsed : {};
+        const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+        if (!isObject(parsed)) return { value: {}, corrupted: true };
+        return { value: parsed, corrupted: false };
     } catch (_) {
-        return {};
+        return { value: {}, corrupted: true };
     }
+}
+
+function parseJsonObject(value) {
+    return parseJsonObjectResult(value).value;
 }
 
 function mapMarker(row) {
     if (!row) return null;
-    return {
+    const detailsResult = parseJsonObjectResult(row.details_json);
+    const marker = {
         name: row.name,
         status: row.status,
         sourceKind: row.source_kind,
@@ -114,8 +121,10 @@ function mapMarker(row) {
             attachments: row.attachment_count,
         },
         completedAt: row.completed_at,
-        details: parseJsonObject(row.details_json),
+        details: detailsResult.value,
     };
+    if (detailsResult.corrupted) marker.detailsCorrupted = true;
+    return marker;
 }
 
 function getMigrationMarker(db) {

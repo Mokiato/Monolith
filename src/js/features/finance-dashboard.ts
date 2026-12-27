@@ -1,4 +1,5 @@
 import { FinanceApi } from './finance-api';
+import { escapeHtml, escapeAttr } from '../escape';
 import type { FinanceOverview, FinanceRecurring, FinanceGoal, FinanceDebt, FinanceBudget } from '../types';
 
 export function initFinanceDashboard() {
@@ -194,13 +195,14 @@ export function initFinanceDashboard() {
             list.innerHTML = txs.map((tx: any) => {
                 // Ищем категорию, чтобы взять её цвет
                 const cat = allCategories.find(c => String(c.id) === String(tx.category_id));
-                const color = cat?.color || '#8e8e93';
+                const color = escapeAttr(cat?.color || '#8e8e93');
                 
                 const amountClass = tx.type === 'income' ? 'income' : 'expense';
                 const sign = tx.type === 'income' ? '+' : '-';
                 // В БД комментарий в поле comment
-                const title = tx.comment || cat?.name || 'Операция';
+                const title = escapeHtml(tx.comment || cat?.name || 'Операция');
                 const dateFormatted = tx.date.split('-').reverse().join('.');
+                const accountName = escapeHtml(tx.account_name || 'Счёт');
 
                 return `
                     <div class="fin-op-row">
@@ -208,14 +210,14 @@ export function initFinanceDashboard() {
                             <span class="cat-color-dot" style="background: ${color};"></span>
                             <div>
                                 <div style="font-weight: 600;">${title}</div>
-                                <div style="font-size: 12px; color: var(--text-muted);">${dateFormatted} · ${tx.account_name || 'Счёт'}</div>
+                                <div style="font-size: 12px; color: var(--text-muted);">${dateFormatted} · ${accountName}</div>
                             </div>
                         </div>
                         <div style="display: flex; align-items: center; gap: 16px;">
                             <div class="fin-op-amount ${amountClass}">
                                 ${sign}${(tx.amount_minor / 100).toLocaleString('ru-RU')} ₽
                             </div>
-                            <button class="fin-op-del-btn" data-id="${tx.id}" title="Удалить">✕</button>
+                            <button class="fin-op-del-btn" data-id="${escapeAttr(String(tx.id))}" title="Удалить">✕</button>
                         </div>
                     </div>
                 `;
@@ -284,16 +286,16 @@ export function initFinanceDashboard() {
         const rootCats = allCategories.filter(c => !c.parent_id);
         
         list.innerHTML = rootCats.map(cat => {
-            const color = cat.color || '#8e8e93';
+            const color = escapeAttr(cat.color || '#8e8e93');
             const children = allCategories.filter(c => String(c.parent_id) === String(cat.id));
             
             let childrenHTML = children.map(child => `
                 <div class="fin-cat-setting-row" style="margin-left: 20px; background: var(--bg-card); border: 1px solid var(--border-color);">
                     <div class="fin-cat-setting-left">
                         <span class="cat-color-dot" style="background: ${color};"></span>
-                        ${child.name}
+                        ${escapeHtml(child.name)}
                     </div>
-                    <button class="fin-cat-del-btn" data-id="${child.id}" title="Удалить">✕</button>
+                    <button class="fin-cat-del-btn" data-id="${escapeAttr(String(child.id))}" title="Удалить">✕</button>
                 </div>
             `).join('');
 
@@ -302,12 +304,12 @@ export function initFinanceDashboard() {
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <div class="fin-cat-setting-left">
                             <span class="cat-color-dot" style="background: ${color};"></span>
-                            <strong>${cat.name}</strong>
+                            <strong>${escapeHtml(cat.name)}</strong>
                         </div>
                         <div style="display: flex; align-items: center; gap: 8px;">
                             <span style="font-size: 12px; color: var(--text-muted);">${cat.kind === 'income' ? 'Доход' : 'Расход'}</span>
-                            <button class="fin-cat-edit-btn" data-id="${cat.id}" data-name="${cat.name}" data-kind="${cat.kind}" data-color="${cat.color || '#3b82f6'}" title="Редактировать" style="background:transparent; border:none; cursor:pointer; color:var(--text-muted); font-size:16px;">✏️</button>
-                            <button class="fin-cat-del-btn" data-id="${cat.id}" title="Удалить">✕</button>
+                            <button class="fin-cat-edit-btn" data-id="${escapeAttr(String(cat.id))}" data-name="${escapeAttr(String(cat.name))}" data-kind="${escapeAttr(String(cat.kind))}" data-color="${escapeAttr(String(cat.color || '#3b82f6'))}" title="Редактировать" style="background:transparent; border:none; cursor:pointer; color:var(--text-muted); font-size:16px;">✏️</button>
+                            <button class="fin-cat-del-btn" data-id="${escapeAttr(String(cat.id))}" title="Удалить">✕</button>
                         </div>
                     </div>
                     ${childrenHTML}
@@ -360,7 +362,7 @@ export function initFinanceDashboard() {
             }
 
             list.innerHTML = expenseCats.map(cat => {
-                const color = getCategoryColor(cat.id);
+                const color = escapeAttr(getCategoryColor(cat.id));
                 // Ищем существующий бюджет для этой категории
                 const existing = budgets.find(b => String(b.category_id) === String(cat.id));
                 const limitValue = existing ? (existing.limit_minor / 100) : '';
@@ -368,11 +370,11 @@ export function initFinanceDashboard() {
                 return `
                     <div class="fin-prog-item" style="margin-bottom: 16px;">
                         <div class="fin-prog-header" style="margin-bottom: 8px;">
-                            <span><span class="cat-color-dot" style="background: ${color}; margin-right: 8px;"></span>${cat.name}</span>
+                            <span><span class="cat-color-dot" style="background: ${color}; margin-right: 8px;"></span>${escapeHtml(cat.name)}</span>
                         </div>
                         <div style="display: flex; gap: 10px;">
-                            <input type="number" class="budget-input" data-cat-id="${cat.id}" data-budget-id="${existing?.id || ''}" placeholder="Лимит (₽)" value="${limitValue}" style="flex: 1; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-hover); color: var(--text-main);">
-                            <button class="btn-primary btn-pill save-budget-btn" data-cat-id="${cat.id}" data-budget-id="${existing?.id || ''}">Сохранить</button>
+                            <input type="number" class="budget-input" data-cat-id="${escapeAttr(String(cat.id))}" data-budget-id="${escapeAttr(String(existing?.id || ''))}" placeholder="Лимит (₽)" value="${limitValue}" style="flex: 1; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-hover); color: var(--text-main);">
+                            <button class="btn-primary btn-pill save-budget-btn" data-cat-id="${escapeAttr(String(cat.id))}" data-budget-id="${escapeAttr(String(existing?.id || ''))}">Сохранить</button>
                         </div>
                     </div>
                 `;
@@ -504,9 +506,9 @@ export function initFinanceDashboard() {
             btn.type = 'button';
             
             // Используем цвет из базы
-            const color = cat.color || '#8e8e93';
+            const color = escapeAttr(cat.color || '#8e8e93');
             
-            btn.innerHTML = `<span class="cat-color-dot" style="background: ${color};"></span> ${cat.name}`;
+            btn.innerHTML = `<span class="cat-color-dot" style="background: ${color};"></span> ${escapeHtml(cat.name)}`;
             
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -630,10 +632,10 @@ export function initFinanceDashboard() {
         }
 
         list.innerHTML = items.map(item => `
-            <div class="fin-recurring-item" data-id="${item.id}">
+            <div class="fin-recurring-item" data-id="${escapeAttr(String(item.id))}">
                 <div class="fin-recurring-check" title="Отметить как оплаченное"></div>
                 <div class="fin-recurring-info">
-                    <span class="fin-recurring-title">${item.title}</span>
+                    <span class="fin-recurring-title">${escapeHtml(item.title)}</span>
                     <span class="fin-recurring-cat">${item.type === 'income' ? 'Доход' : 'Расход'}</span>
                 </div>
                 <div class="fin-recurring-amount">${(item.amount_minor / 100).toLocaleString('ru-RU')} ₽</div>
@@ -714,7 +716,7 @@ export function initFinanceDashboard() {
                     return `
                         <div class="fin-prog-item">
                             <div class="fin-prog-header">
-                                <span>${d.title} <button class="fin-add-btn" data-type="debt" data-id="${d.id}" data-paid="${d.paid_minor}">+</button></span>
+                                <span>${escapeHtml(d.title)} <button class="fin-add-btn" data-type="debt" data-id="${escapeAttr(String(d.id))}" data-paid="${escapeAttr(String(d.paid_minor))}">+</button></span>
                                 <span>${(d.paid_minor / 100).toLocaleString('ru-RU')} / ${(d.total_minor / 100).toLocaleString('ru-RU')} ₽</span>
                             </div>
                             <div class="fin-prog-bar"><div class="fin-prog-fill" style="width: ${percent}%; background: #ff9500;"></div></div>
@@ -735,7 +737,7 @@ export function initFinanceDashboard() {
                     return `
                         <div class="fin-prog-item">
                             <div class="fin-prog-header">
-                                <span>${g.title} <button class="fin-add-btn" data-type="goal" data-id="${g.id}" data-saved="${g.saved_minor}">+</button></span>
+                                <span>${escapeHtml(g.title)} <button class="fin-add-btn" data-type="goal" data-id="${escapeAttr(String(g.id))}" data-saved="${escapeAttr(String(g.saved_minor))}">+</button></span>
                                 <span>${(g.saved_minor / 100).toLocaleString('ru-RU')} / ${(g.target_minor / 100).toLocaleString('ru-RU')} ₽</span>
                             </div>
                             <div class="fin-prog-bar"><div class="fin-prog-fill" style="width: ${percent}%; background: #34c759;"></div></div>
@@ -814,13 +816,13 @@ export function initFinanceDashboard() {
 
         let legendHTML = topCats.map((c: any, i: number) => {
             let cat = allCategories.find((ac: any) => ac.id === c.category_id);
-            let catName = cat ? cat.name : 'Без категории';
-            const catColor = cat ? getCategoryColor(cat.id) : colors[i % colors.length];
+            let catName = escapeHtml(cat ? cat.name : 'Без категории');
+            const catColor = escapeAttr(cat ? getCategoryColor(cat.id) : colors[i % colors.length]);
             
             // Если не нашли, ищем в недавних транзакциях (там точно есть название)
             if (!catName && overview.recent_transactions) {
                 const tx = overview.recent_transactions.find((t: any) => t.category_id === c.category_id);
-                if (tx) catName = `${tx.category_icon || ''} ${tx.category_name || ''}`;
+                if (tx) catName = `${escapeHtml(String(tx.category_icon || ''))} ${escapeHtml(String(tx.category_name || ''))}`;
             }
 
             return `
@@ -834,7 +836,7 @@ export function initFinanceDashboard() {
         if (special?.recurring) {
             const incomes = special.recurring.filter((r: FinanceRecurring) => r.type === 'income');
             badgesHTML = incomes.map((inc: FinanceRecurring) => `
-                <div class="fin-badge">${inc.title} +${(inc.amount_minor / 100).toLocaleString('ru-RU')} ₽</div>
+                <div class="fin-badge">${escapeHtml(inc.title)} +${(inc.amount_minor / 100).toLocaleString('ru-RU')} ₽</div>
             `).join('');
         }
 

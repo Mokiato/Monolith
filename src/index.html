@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: monolith-asset:; connect-src 'none';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: monolith-asset:; connect-src 'none';">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>MONOLITH</title>
     <link rel="stylesheet" href="styles.css">
@@ -193,8 +193,6 @@
             <p class="subtitle">Планирование по дням</p>
         </div>
         <div class="calendar-controls ios-controls">
-            <button id="prevMonthBtn" class="btn-pill">◀</button>
-            <button id="nextMonthBtn" class="btn-pill">▶</button>
             <button id="addTaskBtn" class="btn-primary btn-pill">+ Добавить</button>
         </div>
     </div>
@@ -202,11 +200,11 @@
     <!-- Большая карточка прогресса -->
     <div class="ios-hero-card">
         <div class="ios-hero-left">
-            <h1 id="heroDayName">Понедельник</h1>
-            <p class="ios-muted" id="heroDateText">30 Ноября · Рабочий день</p>
+            <h1 id="heroDayName">—</h1>
+            <p class="ios-muted" id="heroDateText">—</p>
         </div>
         <div class="ios-hero-right">
-            <h1 class="ios-progress-text">78%</h1>
+            <h1 class="ios-progress-text" id="heroProgressText">0%</h1>
             <p class="ios-muted">Выполнено</p>
         </div>
     </div>
@@ -217,7 +215,11 @@
     <div class="calendar-wrapper ios-calendar-wrapper">
         <!-- Сетка дней (сделаем её горизонтальной, как полосу дней) -->
         <div class="calendar-grid-large ios-week-strip" id="mainCalendarGrid"></div>
-        
+        <div class="ios-week-nav">
+            <button id="prevWeekBtn" class="btn-pill" type="button" aria-label="Предыдущая неделя">◀</button>
+            <button id="nextWeekBtn" class="btn-pill" type="button" aria-label="Следующая неделя">▶</button>
+        </div>
+
         <!-- Скрываем таймлайн, если он не нужен, или оставляем внизу -->
         <div class="timeline-container" id="timelineContainer" style="display:none;">...</div>
 

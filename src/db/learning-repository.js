@@ -153,14 +153,27 @@ function requireId(value, label) {
     return String(value);
 }
 
-function parseExtra(value) {
-    if (!value) return {};
+function parseExtraResult(value) {
+    if (value === null || value === undefined) return { value: {}, corrupted: false };
+    if (typeof value === 'string' && value.trim() === '') return { value: {}, corrupted: false };
     try {
-        const parsed = JSON.parse(value);
-        return isObject(parsed) ? parsed : {};
+        const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+        if (!isObject(parsed)) return { value: {}, corrupted: true };
+        return { value: parsed, corrupted: false };
     } catch (_) {
-        return {};
+        return { value: {}, corrupted: true };
     }
+}
+
+function parseExtra(value) {
+    return parseExtraResult(value).value;
+}
+
+function withExtra(entity, rawExtra) {
+    const parsed = parseExtraResult(rawExtra);
+    entity.extra = parsed.value;
+    if (parsed.corrupted) entity.extraCorrupted = true;
+    return entity;
 }
 
 function stringifyExtra(value) {
@@ -193,20 +206,19 @@ function mapMeta(row) {
         };
     }
 
-    return {
+    return withExtra({
         version: row.format_version,
         updatedAt: row.source_updated_at,
         theme: row.source_theme,
         importedAt: row.imported_at,
         sourceFormat: row.source_format,
-        extra: parseExtra(row.extra_json),
-    };
+    }, row.extra_json);
 }
 
 function mapNode(row) {
     if (!row) return null;
 
-    return {
+    return withExtra({
         id: row.id,
         title: row.title,
         subtitle: row.subtitle,
@@ -215,34 +227,31 @@ function mapNode(row) {
         x: row.x,
         y: row.y,
         order: row.sort_order,
-        extra: parseExtra(row.extra_json),
-    };
+    }, row.extra_json);
 }
 
 function mapLink(row) {
     if (!row) return null;
 
-    return {
+    return withExtra({
         id: row.id,
         from: row.from_node_id,
         to: row.to_node_id,
         order: row.sort_order,
-        extra: parseExtra(row.extra_json),
-    };
+    }, row.extra_json);
 }
 
 function mapChapter(row) {
     if (!row) return null;
 
-    return {
+    return withExtra({
         id: row.id,
         nodeId: row.node_id,
         title: row.title,
         done: row.done === 1,
         content: row.content,
         order: row.sort_order,
-        extra: parseExtra(row.extra_json),
-    };
+    }, row.extra_json);
 }
 
 function mapEntityLink(row) {

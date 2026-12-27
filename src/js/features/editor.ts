@@ -721,7 +721,12 @@ export function initEditor(deps: EditorDeps): EditorApi {
         }
         const t = title.trim().toLowerCase();
         const note = getNotes().find(n => !n.deleted && (n.title || '').toLowerCase() === t);
-        if (note) { openNoteEditor(note.id); return; }
+        if (note) {
+            const w = window as any;
+            if (typeof w.__openNoteFromBoard === 'function') w.__openNoteFromBoard(note.id);
+            else openNoteEditor(note.id);
+            return;
+        }
         confirmDialog(`Заметка «${title}» не найдена. Создать её?`).then(async (ok) => {
             if (!ok) return;
             getNotes().push({ id: Date.now() * 1000 + Math.floor(Math.random() * 1000), title: title.trim(), content: '', categoryId: 'system_uncategorized', icon: '📄', color: '#2563eb' });

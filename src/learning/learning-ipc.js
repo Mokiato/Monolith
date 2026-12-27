@@ -619,6 +619,16 @@ function registerLearningIpc(deps) {
     const getDocumentsDir =
         typeof options.getDocumentsDir === 'function' ? options.getDocumentsDir : () => '';
     const now = typeof options.now === 'function' ? options.now : () => new Date();
+    const transfer =
+        options.transfer && typeof options.transfer === 'object'
+            ? options.transfer
+            : {
+                  exportLearnNowJsonFile,
+                  exportPortableBundleFile,
+                  importLearnNowJsonFile,
+                  importPortableBundleFile,
+                  restoreSeedSet,
+              };
 
     function safe(fn) {
         return async (event, payload) => {
@@ -657,13 +667,13 @@ function registerLearningIpc(deps) {
 
     ipcMain.handle(
         LEARNING_CHANNELS.migrationStatus,
-        safe(async () => getMigrationStatus())
+        safe(async () => ({ ok: true, ...getMigrationStatus() }))
     );
     ipcMain.handle(
         LEARNING_CHANNELS.retryMigration,
         safe(async () => {
             await retryMigration();
-            return getMigrationStatus();
+            return { ok: true, ...getMigrationStatus() };
         })
     );
 
@@ -1090,12 +1100,13 @@ function registerLearningIpc(deps) {
             if (picked.unavailable) return { ok: false, error: 'dialog_unavailable' };
             if (picked.error) return { ok: false, error: picked.error };
             if (picked.canceled) return { ok: true, canceled: true };
-            const result = await exportLearnNowJsonFile({
+            const result = await transfer.exportLearnNowJsonFile({
                 db,
                 attachmentStore: store,
                 filePath: picked.filePath,
                 now,
             });
+            if (result.ok === false) return result;
             return { ...result, ok: true, canceled: false };
         })
     );
@@ -1121,7 +1132,7 @@ function registerLearningIpc(deps) {
             if (picked.unavailable) return { ok: false, error: 'dialog_unavailable' };
             if (picked.error) return { ok: false, error: picked.error };
             if (picked.canceled) return { ok: true, canceled: true };
-            const result = await importLearnNowJsonFile({
+            const result = await transfer.importLearnNowJsonFile({
                 db,
                 attachmentStore: store,
                 filePath: picked.filePath,
@@ -1129,6 +1140,7 @@ function registerLearningIpc(deps) {
                 createRecoveryPoint: recoveryFactory,
                 now,
             });
+            if (result.ok === false) return result;
             return { ...result, ok: true };
         })
     );
@@ -1149,12 +1161,13 @@ function registerLearningIpc(deps) {
             if (picked.unavailable) return { ok: false, error: 'dialog_unavailable' };
             if (picked.error) return { ok: false, error: picked.error };
             if (picked.canceled) return { ok: true, canceled: true };
-            const result = await exportPortableBundleFile({
+            const result = await transfer.exportPortableBundleFile({
                 db,
                 attachmentStore: store,
                 filePath: picked.filePath,
                 now,
             });
+            if (result.ok === false) return result;
             return { ...result, ok: true, canceled: false };
         })
     );
@@ -1180,7 +1193,7 @@ function registerLearningIpc(deps) {
             if (picked.unavailable) return { ok: false, error: 'dialog_unavailable' };
             if (picked.error) return { ok: false, error: picked.error };
             if (picked.canceled) return { ok: true, canceled: true };
-            const result = await importPortableBundleFile({
+            const result = await transfer.importPortableBundleFile({
                 db,
                 attachmentStore: store,
                 filePath: picked.filePath,
@@ -1188,6 +1201,7 @@ function registerLearningIpc(deps) {
                 createRecoveryPoint: recoveryFactory,
                 now,
             });
+            if (result.ok === false) return result;
             return { ...result, ok: true };
         })
     );
@@ -1208,7 +1222,7 @@ function registerLearningIpc(deps) {
             } catch (_) {
                 seedFiles = [];
             }
-            const result = await restoreSeedSet({
+            const result = await transfer.restoreSeedSet({
                 db,
                 attachmentStore: store,
                 seedFiles,
@@ -1216,6 +1230,7 @@ function registerLearningIpc(deps) {
                 createRecoveryPoint: recoveryFactory,
                 now,
             });
+            if (result.ok === false) return result;
             return { ...result, ok: true };
         })
     );

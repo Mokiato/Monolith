@@ -23,7 +23,7 @@ export interface Note {
 }
 
 export interface Task {
-    id: number | string;
+    id: string;
     date: string;
     title: string;
     start?: string;

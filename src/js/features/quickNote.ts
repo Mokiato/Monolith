@@ -5,10 +5,11 @@ import { escapeHtml } from '../escape';
 export interface QuickNoteDeps {
     saveNotes: () => Promise<void>;
     track: (event: string, payload?: string) => void;
+    isDataReady?: () => boolean;
 }
 
 export function initQuickNote(deps: QuickNoteDeps) {
-    const { saveNotes, track } = deps;
+    const { saveNotes, track, isDataReady } = deps;
     const modal = document.getElementById('quickNoteModal');
     const titleInput = document.getElementById('qnTitle') as HTMLInputElement | null;
     const textInput = document.getElementById('qnText') as HTMLTextAreaElement | null;
@@ -18,7 +19,10 @@ export function initQuickNote(deps: QuickNoteDeps) {
 
     function openQuickNote() {
         if (!modal || !textInput || !titleInput) return;
-        if (!store.get().currentUser) { showToast('Сначала войдите в аккаунт', true); return; }
+        if (isDataReady && !isDataReady()) {
+            showToast('Данные ещё загружаются, попробуйте позже', true);
+            return;
+        }
         titleInput.value = '';
         textInput.value = '';
         modal.classList.remove('hidden');
@@ -34,7 +38,12 @@ export function initQuickNote(deps: QuickNoteDeps) {
         const title = titleInput.value.trim() ||
             `Быстрая заметка ${now.toLocaleDateString('ru-RU')} ${now.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
         const content = '<p>' + escapeHtml(text).replace(/\n/g, '<br>') + '</p>';
-        store.get().data.notes.push({
+        const notes = store.get().data && store.get().data.notes;
+        if (!Array.isArray(notes)) {
+            showToast('Данные ещё не готовы, попробуйте позже', true);
+            return;
+        }
+        notes.push({
             id: crypto.randomUUID(),
             title, content,
             categoryId: 'system_uncategorized', icon: '⚡', color: '#f1c40f'

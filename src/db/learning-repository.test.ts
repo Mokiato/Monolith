@@ -606,6 +606,54 @@ describe('learning schema cascades and metadata', () => {
         expect(db.get('SELECT COUNT(*) AS count FROM learning_nodes WHERE id = ?', ['n2']).count).toBe(1);
     });
 
+    it('различает пустое поле extra и повреждённый JSON (extraCorrupted)', () => {
+        ensureLearningSchema(db);
+        const repo = createLearningRepository(db);
+
+        repo.createNode({ id: 'n1', title: 'Тема' });
+        repo.createChapter('n1', { id: 'c1', title: 'Глава' });
+        repo.createLink({ id: 'e1', from: 'n1', to: 'n1' });
+        repo.setMeta({ version: 1, updatedAt: null, theme: null, importedAt: null, sourceFormat: 'learnnow' });
+
+        // Пустое поле — это не повреждение: extra остаётся {}, флаг отсутствует.
+        db.run("UPDATE learning_nodes SET extra_json = '' WHERE id = 'n1'");
+        db.run("UPDATE learning_chapters SET extra_json = '' WHERE id = 'c1'");
+        db.run("UPDATE learning_links SET extra_json = '' WHERE id = 'e1'");
+        db.run("UPDATE learning_meta SET extra_json = '' WHERE id = 1");
+
+        expect(repo.getNode('n1')?.extra).toEqual({});
+        expect('extraCorrupted' in (repo.getNode('n1') as any)).toBe(false);
+        expect(repo.getTopic('n1')?.chapters[0].extra).toEqual({});
+        expect('extraCorrupted' in (repo.getTopic('n1')?.chapters[0] as any)).toBe(false);
+        expect(repo.getGraphSummary().links[0].extra).toEqual({});
+        expect('extraCorrupted' in (repo.getGraphSummary().links[0] as any)).toBe(false);
+        expect(repo.getMeta().extra).toEqual({});
+        expect('extraCorrupted' in (repo.getMeta() as any)).toBe(false);
+
+        // Обрезанный JSON — ошибка разбора, но чтение не падает и помечается флагом.
+        const broken = '{"custom":';
+        db.run('UPDATE learning_nodes SET extra_json = ? WHERE id = ?', [broken, 'n1']);
+        db.run('UPDATE learning_chapters SET extra_json = ? WHERE id = ?', ['[]', 'c1']);
+        db.run('UPDATE learning_links SET extra_json = ? WHERE id = ?', [broken, 'e1']);
+        db.run('UPDATE learning_meta SET extra_json = ? WHERE id = 1', [broken]);
+
+        const node = repo.getNode('n1') as any;
+        expect(node.extra).toEqual({});
+        expect(node.extraCorrupted).toBe(true);
+
+        const chapter = repo.getTopic('n1')?.chapters[0] as any;
+        expect(chapter.extra).toEqual({});
+        expect(chapter.extraCorrupted).toBe(true);
+
+        const link = repo.getGraphSummary().links[0] as any;
+        expect(link.extra).toEqual({});
+        expect(link.extraCorrupted).toBe(true);
+
+        const meta = repo.getMeta() as any;
+        expect(meta.extra).toEqual({});
+        expect(meta.extraCorrupted).toBe(true);
+    });
+
     it('хранит версию, метаданные импорта и неизвестные поля верхнего уровня', () => {
         ensureLearningSchema(db);
         const repo = createLearningRepository(db);
